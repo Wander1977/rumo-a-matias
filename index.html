@@ -324,7 +324,8 @@ function exportarProgresso(){const blob=new Blob([JSON.stringify(estado,null,2)]
  a.download="progresso-rumo-a-matias.json";a.click();URL.revokeObjectURL(a.href);}
 function importarProgresso(){try{const e=JSON.parse(document.getElementById("importar").value);
  if(!e||!Array.isArray(e.respostas))throw new Error("formato");
- estado=Object.assign(estadoVazio(),e);salvar();alert("Progresso importado com sucesso! 🎉");
+ estado=Object.assign(estadoVazio(),e);salvar();alert("Progresso importado com sucesso! 🎉");ir("inicio");
+ }catch(_){alert("Não consegui importar: confira se colou o JSON completo exportado pelo app.");}}
 /* =====================================================================
    SINCRONIZAÇÃO E ACESSO DE ADMINISTRADOR (Supabase via fetch, sem libs)
    ---------------------------------------------------------------------
@@ -339,7 +340,7 @@ const SUPABASE_URL = "https://wxcpxjisvuiugmhcoafq.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_VPelQO_9rBsxTc-7fwMJfw_rDbOCYGZ";
 const CHAVE_SESSAO = "rumoMatiasSessao";
 const CHAVE_PENDENTE = "rumoMatiasSyncPendente";
-let sessao = null;        // {access_token, refresh_token, user:{id,email}}
+let sessaoConta = null;        // {access_token, refresh_token, user:{id,email}}
 let meuPerfil = null;     // {id,nome,email,papel}
 let syncTimer = null, sincronizando = false, ultimoSyncMsg = "";
 
@@ -347,9 +348,9 @@ function supabaseConfigurado(){
   return /^https:\/\//.test(SUPABASE_URL) && SUPABASE_ANON_KEY.length > 20
     && !SUPABASE_URL.includes("COLE_AQUI") && !SUPABASE_ANON_KEY.includes("COLE_AQUI");
 }
-function salvarSessao(){ if(sessao) localStorage.setItem(CHAVE_SESSAO, JSON.stringify(sessao));
+function salvarSessao(){ if(sessaoConta) localStorage.setItem(CHAVE_SESSAO, JSON.stringify(sessaoConta));
   else localStorage.removeItem(CHAVE_SESSAO); }
-function carregarSessao(){ try{ sessao = JSON.parse(localStorage.getItem(CHAVE_SESSAO)); }catch(_){ sessao = null; } }
+function carregarSessao(){ try{ sessaoConta = JSON.parse(localStorage.getItem(CHAVE_SESSAO)); }catch(_){ sessaoConta = null; } }
 
 async function api(caminho, opcoes){
   opcoes = opcoes || {};
@@ -357,12 +358,12 @@ async function api(caminho, opcoes){
     "apikey": SUPABASE_ANON_KEY,
     "Content-Type": "application/json"
   }, opcoes.headers || {});
-  if(sessao && sessao.access_token) cab["Authorization"] = "Bearer " + sessao.access_token;
+  if(sessaoConta && sessaoConta.access_token) cab["Authorization"] = "Bearer " + sessaoConta.access_token;
   let resp = await fetch(SUPABASE_URL + caminho, {
     method: opcoes.method || "GET", headers: cab,
     body: opcoes.body ? JSON.stringify(opcoes.body) : undefined
   });
-  if(resp.status === 401 && sessao && sessao.refresh_token && !opcoes.semRefresh){
+  if(resp.status === 401 && sessaoConta && sessaoConta.refresh_token && !opcoes.semRefresh){
     if(await renovarSessao()){
       opcoes.semRefresh = true;
       return api(caminho, opcoes);
@@ -381,13 +382,13 @@ async function renovarSessao(){
     const resp = await fetch(SUPABASE_URL + "/auth/v1/token?grant_type=refresh_token", {
       method: "POST",
       headers: {"apikey": SUPABASE_ANON_KEY, "Content-Type": "application/json"},
-      body: JSON.stringify({refresh_token: sessao.refresh_token})
+      body: JSON.stringify({refresh_token: sessaoConta.refresh_token})
     });
     if(!resp.ok) return false;
     const d = await resp.json();
-    sessao.access_token = d.access_token;
-    sessao.refresh_token = d.refresh_token || sessao.refresh_token;
-    if(d.user) sessao.user = d.user;
+    sessaoConta.access_token = d.access_token;
+    sessaoConta.refresh_token = d.refresh_token || sessaoConta.refresh_token;
+    if(d.user) sessaoConta.user = d.user;
     salvarSessao();
     return true;
   }catch(_){ return false; }
@@ -431,17 +432,17 @@ function mesclarProgresso(local, nuvem){
 
 /* ---------- Sincronização (só para a conta da aluna) ---------- */
 function agendarSync(){
-  if(!supabaseConfigurado() || !sessao) return;
+  if(!supabaseConfigurado() || !sessaoConta) return;
   localStorage.setItem(CHAVE_PENDENTE, "1");
   clearTimeout(syncTimer);
   syncTimer = setTimeout(sincronizar, 2500);
 }
 async function sincronizar(){
-  if(!supabaseConfigurado() || !sessao || sincronizando) return;
+  if(!supabaseConfigurado() || !sessaoConta || sincronizando) return;
   if(meuPerfil && meuPerfil.papel !== "aluna") return; // responsável/admin não sobem progresso
   sincronizando = true;
   try{
-    const uid = sessao.user.id;
+    const uid = sessaoConta.user.id;
     const linhas = await api("/rest/v1/progresso?aluna_id=eq." + uid + "&select=dados");
     const daNuvem = linhas && linhas[0] ? linhas[0].dados : null;
     estado = mesclarProgresso(estado, daNuvem);
@@ -462,12 +463,12 @@ async function sincronizar(){
   }
 }
 async function registrarEvento(tipo, dados){
-  if(!supabaseConfigurado() || !sessao) return;
+  if(!supabaseConfigurado() || !sessaoConta) return;
   if(meuPerfil && meuPerfil.papel !== "aluna") return;
   try{
     await api("/rest/v1/eventos_estudo", {
       method: "POST", headers: {"Prefer": "return=minimal"},
-      body: {aluna_id: sessao.user.id, tipo: tipo, dados: dados || {}}
+      body: {aluna_id: sessaoConta.user.id, tipo: tipo, dados: dados || {}}
     });
   }catch(_){ /* evento é leve: falhar aqui nunca atrapalha o estudo */ }
 }
@@ -477,8 +478,8 @@ window.addEventListener("online", function(){
 
 /* ---------- Conta: entrar, cadastrar, sair ---------- */
 async function carregarMeuPerfil(){
-  if(!sessao) { meuPerfil = null; return null; }
-  const linhas = await api("/rest/v1/profiles?id=eq." + sessao.user.id + "&select=id,nome,email,papel");
+  if(!sessaoConta) { meuPerfil = null; return null; }
+  const linhas = await api("/rest/v1/profiles?id=eq." + sessaoConta.user.id + "&select=id,nome,email,papel");
   meuPerfil = linhas && linhas[0] ? linhas[0] : null;
   return meuPerfil;
 }
@@ -489,7 +490,7 @@ async function entrar(){
     const d = await api("/auth/v1/token?grant_type=password", {
       method: "POST", body: {email: email, password: senha}
     });
-    sessao = {access_token: d.access_token, refresh_token: d.refresh_token, user: d.user};
+    sessaoConta = {access_token: d.access_token, refresh_token: d.refresh_token, user: d.user};
     salvarSessao();
     await carregarMeuPerfil();
     await sincronizar();
@@ -512,7 +513,7 @@ async function cadastrar(){
       body: {email: email, password: senha, data: {nome: nome, papel: papel}}
     });
     if(d && d.access_token){
-      sessao = {access_token: d.access_token, refresh_token: d.refresh_token, user: d.user};
+      sessaoConta = {access_token: d.access_token, refresh_token: d.refresh_token, user: d.user};
       salvarSessao();
       await carregarMeuPerfil();
       await sincronizar();
@@ -525,7 +526,7 @@ async function cadastrar(){
 }
 async function sair(){
   try{ await api("/auth/v1/logout", {method: "POST"}); }catch(_){}
-  sessao = null; meuPerfil = null; salvarSessao();
+  sessaoConta = null; meuPerfil = null; salvarSessao();
   alert("Você saiu da conta. O progresso continua salvo neste aparelho. 👋");
   ir("responsavel");
 }
@@ -589,7 +590,7 @@ function cartaoAluna(perfil, dados){
 /* ---------- Acompanhamento (responsável/admin) e gestão (admin) ---------- */
 async function carregarAcompanhamento(){
   const area = document.getElementById("areaAcompanhamento");
-  if(!area || !sessao || !meuPerfil) return;
+  if(!area || !sessaoConta || !meuPerfil) return;
   if(meuPerfil.papel === "aluna"){
     area.innerHTML = '<p class="suave">Você está na conta da aluna. O progresso sincroniza sozinho; quem acompanha entra com a conta de responsável ou administrador.</p>' +
       '<p class="status-sync" id="statusSync">' + esc(ultimoSyncMsg) + '</p>' +
@@ -602,7 +603,7 @@ async function carregarAcompanhamento(){
     if(meuPerfil.papel === "admin"){
       alunas = await api("/rest/v1/profiles?papel=eq.aluna&select=id,nome,email,papel&order=nome");
     }else{
-      const vinculos = await api("/rest/v1/vinculos?responsavel_id=eq." + sessao.user.id + "&select=aluna_id");
+      const vinculos = await api("/rest/v1/vinculos?responsavel_id=eq." + sessaoConta.user.id + "&select=aluna_id");
       const ids = (vinculos || []).map(v => v.aluna_id);
       if(ids.length)
         alunas = await api("/rest/v1/profiles?id=in.(" + ids.join(",") + ")&select=id,nome,email,papel&order=nome");
@@ -653,7 +654,7 @@ async function mudarPapel(id, papel){
       method: "PATCH", headers: {"Prefer": "return=minimal"}, body: {papel: papel}
     });
     alert("Papel atualizado! ✅");
-    if(sessao && id === sessao.user.id) await carregarMeuPerfil();
+    if(sessaoConta && id === sessaoConta.user.id) await carregarMeuPerfil();
     carregarGestaoAdmin(); carregarAcompanhamento();
   }catch(e){ alert("Não consegui mudar o papel: " + e.message); carregarGestaoAdmin(); }
 }
@@ -686,7 +687,7 @@ function telaResponsavel(){
       'Enquanto isso, tudo funciona neste aparelho, como sempre funcionou. ' +
       'Quando o administrador preencher a URL e a chave do Supabase e republicar, esta tela ganha login, ' +
       'sincronização do progresso e acompanhamento em tempo real.</p></section>';
-  }else if(!sessao){
+  }else if(!sessaoConta){
     conta = '<section class="card"><h2>Entrar ou criar conta 🔐</h2>' +
       '<p class="suave">Com a conta, o progresso da aluna sincroniza e o responsável acompanha de outro aparelho. ' +
       'Sem conta, o app continua funcionando neste aparelho.</p>' +
@@ -700,7 +701,7 @@ function telaResponsavel(){
   }else{
     const papelTxt = meuPerfil ? ({aluna: "Aluna", responsavel: "Responsável", admin: "Administrador"})[meuPerfil.papel] : "carregando…";
     conta = '<section class="card"><h2>Acompanhamento 👨‍👧</h2>' +
-      '<p class="suave">Conectado como <b>' + esc((meuPerfil && meuPerfil.nome) || sessao.user.email) + '</b> (' + esc(papelTxt) + ').</p>' +
+      '<p class="suave">Conectado como <b>' + esc((meuPerfil && meuPerfil.nome) || sessaoConta.user.email) + '</b> (' + esc(papelTxt) + ').</p>' +
       '<div id="areaAcompanhamento"><p class="suave">Carregando…</p></div>' +
       (meuPerfil && meuPerfil.papel === "admin" ? '<div id="areaGestao"></div>' : "") +
       '<button class="btn2" onclick="sair()">Sair da conta</button></section>';
@@ -716,7 +717,7 @@ function telaResponsavel(){
   app.innerHTML = antes;
   document.getElementById("visaoLocal").innerHTML =
     '<p class="suave" style="margin:4px 2px">Neste aparelho:</p>' + visaoLocalHtml;
-  if(supabaseConfigurado() && sessao){
+  if(supabaseConfigurado() && sessaoConta){
     (async function(){
       if(!meuPerfil) await carregarMeuPerfil().catch(function(){});
       carregarAcompanhamento();
@@ -726,13 +727,13 @@ function telaResponsavel(){
 }
 
 /* ---------- Partida: restaura sessão e sincroniza pendências ---------- */
-carregarSessao();
-if(supabaseConfigurado() && sessao){
-  carregarMeuPerfil().then(function(){ sincronizar(); }).catch(function(){});
-}
+try{
+  carregarSessao();
+  if(supabaseConfigurado() && sessaoConta){
+    carregarMeuPerfil().then(function(){ sincronizar(); }).catch(function(){});
+  }
+}catch(_){ /* sincronização nunca pode travar o app local */ }
 
-ir("inicio");
- }catch(_){alert("Não consegui importar: confira se colou o JSON completo exportado pelo app.");}}
 function zerarDados(){if(confirm("Zerar TODOS os dados de estudo neste aparelho? Essa ação não tem volta.")){
  estado=estadoVazio();salvar();alert("Dados zerados. Um novo começo! 🌱");ir("inicio");}}
 ir("inicio");
