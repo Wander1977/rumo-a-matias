@@ -65,6 +65,11 @@ textarea{width:100%;min-height:90px;border:1px solid var(--borda);border-radius:
 .boasvindas img{width:104px;height:104px;object-fit:cover;object-position:top;border-radius:20px;flex:0 0 104px;border:2px solid var(--borda)}
 .boasvindas h2{margin-bottom:4px}.boasvindas p{margin:0}
 @media(min-width:640px){.grade{grid-template-columns:repeat(4,1fr)}.boasvindas img{width:132px;height:132px;flex-basis:132px}}
+
+input.campo,select.campo{width:100%;border:1px solid var(--borda);border-radius:12px;padding:12px;font:inherit;margin-top:8px;background:#fff;color:var(--texto)}
+label.rotulo-campo{display:block;margin-top:12px;font-weight:700;font-size:14px}
+.aluna-linha{border-top:1px solid var(--borda);padding:12px 0}
+.status-sync{font-size:13px;color:var(--suave);margin-top:8px}
 </style>
 </head>
 <body>
@@ -76,7 +81,7 @@ textarea{width:100%;min-height:90px;border:1px solid var(--borda);border-radius:
 <button data-tela="simulado"><span class="icone">📝</span>Simulado</button>
 <button data-tela="estudar"><span class="icone">🧭</span>Estudar</button>
 <button data-tela="erros"><span class="icone">🔁</span>Erros</button>
-<button data-tela="responsavel"><span class="icone">👨‍👧</span>Responsável</button>
+<button data-tela="responsavel"><span class="icone">👨‍👧</span>Acompanhar</button>
 </nav>
 <script>
 "use strict";
@@ -98,7 +103,7 @@ let estado=carregar();
 let telaAtual="inicio",sessao=null,sim=null,cronometroId=null;
 function estadoVazio(){return{respostas:[],simulados:[],revisoes:{},dias:[],plano:{}};}
 function carregar(){try{const e=JSON.parse(localStorage.getItem(CHAVE));return e&&e.respostas?Object.assign(estadoVazio(),e):estadoVazio();}catch(_){return estadoVazio();}}
-function salvar(){localStorage.setItem(CHAVE,JSON.stringify(estado));}
+function salvar(){localStorage.setItem(CHAVE,JSON.stringify(estado));if(typeof agendarSync==="function")agendarSync();}
 function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
 function pct(e){return e==null?"—":Math.round(e*100)+"%";}
 function hoje(){return new Date().toISOString().slice(0,10);}
@@ -234,7 +239,7 @@ function finalizarSimulado(){guardarTempoQuestao();pararCronometro();
  const registro={tipo:sim.tipo,ts:Date.now(),nota:nota,total:sim.questoes.length,indice:idx,
   tempoSeg:Math.round((Date.now()-sim.inicio)/1000),
   respostas:sim.questoes.map((q,i)=>({qid:q.id,alt:sim.respostas[i].alt,conf:sim.respostas[i].conf||"acho",tempo:Math.round(sim.respostas[i].tempo),correta:sim.respostas[i].alt===q.g}))};
- estado.simulados.push(registro);salvar();sim=null;telaLaudo(registro);}
+ estado.simulados.push(registro);salvar();if(typeof registrarEvento==="function")registrarEvento("simulado_concluido",{tipo:registro.tipo,nota:registro.nota,total:registro.total,indice:registro.indice});sim=null;telaLaudo(registro);}
 function leituraMaiorGanho(){const top=assuntos().find(a=>!a.dominado);
  if(!top)return"Você dominou todos os assuntos mapeados. Mantenha o ritmo com simulados completos! 🏆";
  const atual=top.eficacia==null?0:top.eficacia;
@@ -294,7 +299,7 @@ function iniciarRevisao(){const agora=Date.now();
  if(!qs.length)return;
  sessao={tipo:"revisao",titulo:"Revisão do dia",questoes:embaralhar(qs),i:0,sel:null,conf:null,conferida:false,acertos:0,inicio:Date.now()};
  telaQuestaoSessao();}
-function telaResponsavel(){const ef=eficaciasDisciplinas(),idx=indiceProntidao(ef);
+function telaResponsavelLocal(){const ef=eficaciasDisciplinas(),idx=indiceProntidao(ef);
  const ultimo=estado.simulados[estado.simulados.length-1];
  const criticos=assuntos().filter(a=>a.respostas.length&&!a.dominado).slice(0,5);
  const chave=chaveSemana(),feitos=(estado.plano[chave]||[]).filter(Boolean).length;
@@ -319,7 +324,414 @@ function exportarProgresso(){const blob=new Blob([JSON.stringify(estado,null,2)]
  a.download="progresso-rumo-a-matias.json";a.click();URL.revokeObjectURL(a.href);}
 function importarProgresso(){try{const e=JSON.parse(document.getElementById("importar").value);
  if(!e||!Array.isArray(e.respostas))throw new Error("formato");
- estado=Object.assign(estadoVazio(),e);salvar();alert("Progresso importado com sucesso! 🎉");ir("inicio");
+ estado=Object.assign(estadoVazio(),e);salvar();alert("Progresso importado com sucesso! 🎉");
+/* =====================================================================
+   SINCRONIZAÇÃO E ACESSO DE ADMINISTRADOR (Supabase via fetch, sem libs)
+   ---------------------------------------------------------------------
+   PREENCHA as duas constantes abaixo depois de criar o projeto novo no
+   Supabase (Settings -> API): a URL do projeto e a chave "anon public".
+   A chave anon é pública por desenho; quem protege os dados é a RLS.
+   NUNCA coloque aqui a chave "service_role".
+   Enquanto estiverem como placeholder, o app funciona 100% local,
+   exatamente como a versão atual — nada quebra para a aluna.
+   ===================================================================== */
+const SUPABASE_URL = "https://wxcpxjisvuiugmhcoafq.supabase.co";
+const SUPABASE_ANON_KEY = "sb_publishable_VPelQO_9rBsxTc-7fwMJfw_rDbOCYGZ";
+const CHAVE_SESSAO = "rumoMatiasSessao";
+const CHAVE_PENDENTE = "rumoMatiasSyncPendente";
+let sessao = null;        // {access_token, refresh_token, user:{id,email}}
+let meuPerfil = null;     // {id,nome,email,papel}
+let syncTimer = null, sincronizando = false, ultimoSyncMsg = "";
+
+function supabaseConfigurado(){
+  return /^https:\/\//.test(SUPABASE_URL) && SUPABASE_ANON_KEY.length > 20
+    && !SUPABASE_URL.includes("COLE_AQUI") && !SUPABASE_ANON_KEY.includes("COLE_AQUI");
+}
+function salvarSessao(){ if(sessao) localStorage.setItem(CHAVE_SESSAO, JSON.stringify(sessao));
+  else localStorage.removeItem(CHAVE_SESSAO); }
+function carregarSessao(){ try{ sessao = JSON.parse(localStorage.getItem(CHAVE_SESSAO)); }catch(_){ sessao = null; } }
+
+async function api(caminho, opcoes){
+  opcoes = opcoes || {};
+  const cab = Object.assign({
+    "apikey": SUPABASE_ANON_KEY,
+    "Content-Type": "application/json"
+  }, opcoes.headers || {});
+  if(sessao && sessao.access_token) cab["Authorization"] = "Bearer " + sessao.access_token;
+  let resp = await fetch(SUPABASE_URL + caminho, {
+    method: opcoes.method || "GET", headers: cab,
+    body: opcoes.body ? JSON.stringify(opcoes.body) : undefined
+  });
+  if(resp.status === 401 && sessao && sessao.refresh_token && !opcoes.semRefresh){
+    if(await renovarSessao()){
+      opcoes.semRefresh = true;
+      return api(caminho, opcoes);
+    }
+  }
+  const texto = await resp.text();
+  let dados = null; try{ dados = texto ? JSON.parse(texto) : null; }catch(_){}
+  if(!resp.ok){
+    const msg = (dados && (dados.msg || dados.message || dados.error_description || dados.error)) || ("Erro " + resp.status);
+    throw new Error(msg);
+  }
+  return dados;
+}
+async function renovarSessao(){
+  try{
+    const resp = await fetch(SUPABASE_URL + "/auth/v1/token?grant_type=refresh_token", {
+      method: "POST",
+      headers: {"apikey": SUPABASE_ANON_KEY, "Content-Type": "application/json"},
+      body: JSON.stringify({refresh_token: sessao.refresh_token})
+    });
+    if(!resp.ok) return false;
+    const d = await resp.json();
+    sessao.access_token = d.access_token;
+    sessao.refresh_token = d.refresh_token || sessao.refresh_token;
+    if(d.user) sessao.user = d.user;
+    salvarSessao();
+    return true;
+  }catch(_){ return false; }
+}
+
+/* ---------- Mesclagem de progresso: união, sem perder respostas ---------- */
+function chaveResposta(r){ return [r.qid, r.ts, r.alt, r.conf, r.modo].join("|"); }
+function mesclarProgresso(local, nuvem){
+  const a = Object.assign(estadoVazio(), local || {});
+  const b = Object.assign(estadoVazio(), nuvem || {});
+  const respostas = new Map();
+  for(const r of (b.respostas || [])) respostas.set(chaveResposta(r), r);
+  for(const r of (a.respostas || [])) respostas.set(chaveResposta(r), r); // local vence em conflito idêntico
+  const simulados = new Map();
+  for(const s of (b.simulados || [])) simulados.set([s.ts, s.tipo, s.total].join("|"), s);
+  for(const s of (a.simulados || [])) simulados.set([s.ts, s.tipo, s.total].join("|"), s);
+  const revisoes = {};
+  for(const fonte of [b.revisoes || {}, a.revisoes || {}]){
+    for(const [qid, r] of Object.entries(fonte)){
+      const atual = revisoes[qid];
+      if(!atual) revisoes[qid] = Object.assign({}, r);
+      else revisoes[qid] = { etapa: Math.max(atual.etapa || 0, r.etapa || 0),
+                             proxima: Math.min(atual.proxima, r.proxima) };
+    }
+  }
+  const plano = {};
+  for(const fonte of [b.plano || {}, a.plano || {}]){
+    for(const [semana, feitos] of Object.entries(fonte)){
+      plano[semana] = plano[semana] || [];
+      (feitos || []).forEach((v, i) => { plano[semana][i] = !!(plano[semana][i] || v); });
+    }
+  }
+  return {
+    respostas: Array.from(respostas.values()).sort((x, y) => x.ts - y.ts),
+    simulados: Array.from(simulados.values()).sort((x, y) => x.ts - y.ts),
+    revisoes: revisoes,
+    dias: Array.from(new Set([].concat(a.dias || [], b.dias || []))).sort(),
+    plano: plano
+  };
+}
+
+/* ---------- Sincronização (só para a conta da aluna) ---------- */
+function agendarSync(){
+  if(!supabaseConfigurado() || !sessao) return;
+  localStorage.setItem(CHAVE_PENDENTE, "1");
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(sincronizar, 2500);
+}
+async function sincronizar(){
+  if(!supabaseConfigurado() || !sessao || sincronizando) return;
+  if(meuPerfil && meuPerfil.papel !== "aluna") return; // responsável/admin não sobem progresso
+  sincronizando = true;
+  try{
+    const uid = sessao.user.id;
+    const linhas = await api("/rest/v1/progresso?aluna_id=eq." + uid + "&select=dados");
+    const daNuvem = linhas && linhas[0] ? linhas[0].dados : null;
+    estado = mesclarProgresso(estado, daNuvem);
+    localStorage.setItem(CHAVE, JSON.stringify(estado));
+    await api("/rest/v1/progresso", {
+      method: "POST",
+      headers: {"Prefer": "resolution=merge-duplicates,return=minimal"},
+      body: {aluna_id: uid, exame_id: "matias-machline", dados: estado}
+    });
+    localStorage.removeItem(CHAVE_PENDENTE);
+    ultimoSyncMsg = "Progresso sincronizado às " + new Date().toLocaleTimeString("pt-BR") + " ✅";
+  }catch(e){
+    ultimoSyncMsg = "Sem sincronizar agora (" + e.message + "). Seu progresso está salvo neste aparelho e sobe quando houver internet.";
+  }finally{
+    sincronizando = false;
+    const el = document.getElementById("statusSync");
+    if(el) el.textContent = ultimoSyncMsg;
+  }
+}
+async function registrarEvento(tipo, dados){
+  if(!supabaseConfigurado() || !sessao) return;
+  if(meuPerfil && meuPerfil.papel !== "aluna") return;
+  try{
+    await api("/rest/v1/eventos_estudo", {
+      method: "POST", headers: {"Prefer": "return=minimal"},
+      body: {aluna_id: sessao.user.id, tipo: tipo, dados: dados || {}}
+    });
+  }catch(_){ /* evento é leve: falhar aqui nunca atrapalha o estudo */ }
+}
+window.addEventListener("online", function(){
+  if(localStorage.getItem(CHAVE_PENDENTE)) sincronizar();
+});
+
+/* ---------- Conta: entrar, cadastrar, sair ---------- */
+async function carregarMeuPerfil(){
+  if(!sessao) { meuPerfil = null; return null; }
+  const linhas = await api("/rest/v1/profiles?id=eq." + sessao.user.id + "&select=id,nome,email,papel");
+  meuPerfil = linhas && linhas[0] ? linhas[0] : null;
+  return meuPerfil;
+}
+async function entrar(){
+  const email = document.getElementById("contaEmail").value.trim();
+  const senha = document.getElementById("contaSenha").value;
+  try{
+    const d = await api("/auth/v1/token?grant_type=password", {
+      method: "POST", body: {email: email, password: senha}
+    });
+    sessao = {access_token: d.access_token, refresh_token: d.refresh_token, user: d.user};
+    salvarSessao();
+    await carregarMeuPerfil();
+    await sincronizar();
+    registrarEvento("login", {});
+    alert("Que bom te ver, " + ((meuPerfil && meuPerfil.nome) || email) + "! 🎉");
+    ir("responsavel");
+  }catch(e){ alert("Não consegui entrar: " + e.message); }
+}
+async function cadastrar(){
+  const nome = document.getElementById("contaNome").value.trim();
+  const email = document.getElementById("contaEmail").value.trim();
+  const senha = document.getElementById("contaSenha").value;
+  const papel = document.getElementById("contaPapel").value;
+  if(!nome || !email || senha.length < 6){
+    alert("Preencha nome, e-mail e uma senha com pelo menos 6 caracteres."); return;
+  }
+  try{
+    const d = await api("/auth/v1/signup", {
+      method: "POST",
+      body: {email: email, password: senha, data: {nome: nome, papel: papel}}
+    });
+    if(d && d.access_token){
+      sessao = {access_token: d.access_token, refresh_token: d.refresh_token, user: d.user};
+      salvarSessao();
+      await carregarMeuPerfil();
+      await sincronizar();
+      alert("Conta criada e progresso sincronizado! 🎉");
+      ir("responsavel");
+    }else{
+      alert("Conta criada! Confirme pelo e-mail que o Supabase enviou e depois entre aqui. 📩");
+    }
+  }catch(e){ alert("Não consegui cadastrar: " + e.message); }
+}
+async function sair(){
+  try{ await api("/auth/v1/logout", {method: "POST"}); }catch(_){}
+  sessao = null; meuPerfil = null; salvarSessao();
+  alert("Você saiu da conta. O progresso continua salvo neste aparelho. 👋");
+  ir("responsavel");
+}
+
+/* ---------- Métricas a partir de um progresso qualquer (reusa as regras) ---------- */
+function eficaciasDe(est){
+  const o = {};
+  for(const d of DISCIPLINAS)
+    o[d.nome] = eficacia((est.respostas || []).filter(r => $q[r.qid] && $q[r.qid].d === d.nome));
+  return o;
+}
+function assuntosDe(est){
+  const mapa = {};
+  for(const q of QUESTOES){
+    const k = q.d + "|" + q.a;
+    if(!mapa[k]) mapa[k] = {disciplina: q.d, assunto: q.a, noBanco: 0};
+    mapa[k].noBanco++;
+  }
+  const totalDisc = {};
+  QUESTOES.forEach(q => totalDisc[q.d] = (totalDisc[q.d] || 0) + 1);
+  return Object.values(mapa).map(a => {
+    const peso = (DISCIPLINAS.find(d => d.nome === a.disciplina) || {}).peso || 0;
+    a.frequencia = peso * a.noBanco / totalDisc[a.disciplina];
+    a.respostas = (est.respostas || []).filter(r => $q[r.qid] && $q[r.qid].d === a.disciplina && $q[r.qid].a === a.assunto);
+    a.eficacia = eficacia(a.respostas);
+    a.prioridade = prioridade(a.frequencia, a.eficacia);
+    a.dominado = dominado(a.respostas);
+    return a;
+  }).sort((x, y) => y.prioridade - x.prioridade);
+}
+function sequenciaDe(est){
+  const dias = new Set(est.dias || []);
+  let d = new Date();
+  if(!dias.has(d.toISOString().slice(0, 10))) d.setDate(d.getDate() - 1);
+  let n = 0;
+  while(dias.has(d.toISOString().slice(0, 10))){ n++; d.setDate(d.getDate() - 1); }
+  return n;
+}
+function cartaoAluna(perfil, dados){
+  const est = Object.assign(estadoVazio(), dados || {});
+  const ef = eficaciasDe(est), idx = indiceProntidao(ef);
+  const ultimo = (est.simulados || [])[(est.simulados || []).length - 1];
+  const criticos = assuntosDe(est).filter(a => a.respostas.length && !a.dominado).slice(0, 5);
+  const top = assuntosDe(est).find(a => !a.dominado);
+  const recomendacao = top
+    ? "O app está direcionando para <b>" + esc(top.assunto) + "</b> (" + esc(top.disciplina) +
+      "), eficácia atual de " + pct(top.eficacia) + "."
+    : "Todos os assuntos mapeados dominados. Manter com simulados completos! 🏆";
+  return '<div class="aluna-linha"><h3>' + esc(perfil.nome || perfil.email) + '</h3>' +
+    '<div class="grade"><div class="numero"><b>' + idx + '/100</b><span>índice de prontidão</span></div>' +
+    '<div class="numero"><b>' + sequenciaDe(est) + '</b><span>dias seguidos</span></div>' +
+    '<div class="numero"><b>' + (est.respostas || []).length + '</b><span>questões respondidas</span></div>' +
+    '<div class="numero"><b>' + (ultimo ? ultimo.nota + "/" + ultimo.total : "—") + '</b><span>último simulado</span></div></div>' +
+    '<h3>Eficácia por disciplina</h3>' + DISCIPLINAS.map(d => barra(d.nome, ef[d.nome], "vale " + d.peso)).join("") +
+    '<h3>Assuntos críticos</h3>' + (criticos.length
+      ? criticos.map(a => barra(a.assunto + " · " + a.disciplina, a.eficacia)).join("")
+      : '<p class="suave">Ainda sem dados suficientes sincronizados.</p>') +
+    '<p style="line-height:1.55">💡 ' + recomendacao + '</p></div>';
+}
+
+/* ---------- Acompanhamento (responsável/admin) e gestão (admin) ---------- */
+async function carregarAcompanhamento(){
+  const area = document.getElementById("areaAcompanhamento");
+  if(!area || !sessao || !meuPerfil) return;
+  if(meuPerfil.papel === "aluna"){
+    area.innerHTML = '<p class="suave">Você está na conta da aluna. O progresso sincroniza sozinho; quem acompanha entra com a conta de responsável ou administrador.</p>' +
+      '<p class="status-sync" id="statusSync">' + esc(ultimoSyncMsg) + '</p>' +
+      '<button class="btn2" onclick="sincronizar().then(carregarAcompanhamento)">🔄 Sincronizar agora</button>';
+    return;
+  }
+  area.innerHTML = '<p class="suave">Carregando alunas…</p>';
+  try{
+    let alunas = [];
+    if(meuPerfil.papel === "admin"){
+      alunas = await api("/rest/v1/profiles?papel=eq.aluna&select=id,nome,email,papel&order=nome");
+    }else{
+      const vinculos = await api("/rest/v1/vinculos?responsavel_id=eq." + sessao.user.id + "&select=aluna_id");
+      const ids = (vinculos || []).map(v => v.aluna_id);
+      if(ids.length)
+        alunas = await api("/rest/v1/profiles?id=in.(" + ids.join(",") + ")&select=id,nome,email,papel&order=nome");
+    }
+    if(!alunas.length){
+      area.innerHTML = '<p class="suave">Nenhuma aluna vinculada ainda.' +
+        (meuPerfil.papel === "admin" ? ' Use a gestão abaixo para vincular um responsável a uma aluna.' : ' Peça ao administrador para fazer o vínculo.') + '</p>';
+      return;
+    }
+    const ids = alunas.map(a => a.id);
+    const progressos = await api("/rest/v1/progresso?aluna_id=in.(" + ids.join(",") + ")&select=aluna_id,dados,atualizado_em");
+    const porId = {};
+    (progressos || []).forEach(p => porId[p.aluna_id] = p);
+    area.innerHTML = alunas.map(a => {
+      const p = porId[a.id];
+      const quando = p ? '<p class="status-sync">Última sincronização: ' +
+        new Date(p.atualizado_em).toLocaleString("pt-BR") + '</p>' : '<p class="status-sync">Ainda sem progresso sincronizado.</p>';
+      return cartaoAluna(a, p ? p.dados : null) + quando;
+    }).join("");
+  }catch(e){
+    area.innerHTML = '<p class="suave">Não consegui carregar: ' + esc(e.message) + '</p>';
+  }
+}
+async function carregarGestaoAdmin(){
+  const area = document.getElementById("areaGestao");
+  if(!area || !meuPerfil || meuPerfil.papel !== "admin") return;
+  try{
+    const todos = await api("/rest/v1/profiles?select=id,nome,email,papel&order=criado_em");
+    area.innerHTML = '<h3>Usuários e papéis</h3>' + (todos || []).map(p =>
+      '<div class="aluna-linha"><b>' + esc(p.nome || "(sem nome)") + '</b> <span class="suave">' + esc(p.email) + '</span>' +
+      '<select class="campo" onchange="mudarPapel(\'' + p.id + '\',this.value)">' +
+      ["aluna", "responsavel", "admin"].map(r =>
+        '<option value="' + r + '"' + (p.papel === r ? " selected" : "") + '>' +
+        ({aluna: "Aluna", responsavel: "Responsável", admin: "Administrador"})[r] + '</option>').join("") +
+      '</select></div>').join("") +
+      '<h3>Vincular responsável ↔ aluna</h3>' +
+      '<label class="rotulo-campo">E-mail da aluna</label><input class="campo" id="vinculoAluna" type="email" placeholder="aluna@exemplo.com">' +
+      '<label class="rotulo-campo">E-mail do responsável</label><input class="campo" id="vinculoResponsavel" type="email" placeholder="responsavel@exemplo.com">' +
+      '<button class="btn" onclick="criarVinculo()">Criar vínculo</button>' +
+      '<p class="suave pequeno">Pode haver mais de um administrador e mais de um responsável por aluna.</p>';
+  }catch(e){
+    area.innerHTML = '<p class="suave">Gestão indisponível: ' + esc(e.message) + '</p>';
+  }
+}
+async function mudarPapel(id, papel){
+  try{
+    await api("/rest/v1/profiles?id=eq." + id, {
+      method: "PATCH", headers: {"Prefer": "return=minimal"}, body: {papel: papel}
+    });
+    alert("Papel atualizado! ✅");
+    if(sessao && id === sessao.user.id) await carregarMeuPerfil();
+    carregarGestaoAdmin(); carregarAcompanhamento();
+  }catch(e){ alert("Não consegui mudar o papel: " + e.message); carregarGestaoAdmin(); }
+}
+async function criarVinculo(){
+  const emailAluna = document.getElementById("vinculoAluna").value.trim();
+  const emailResp = document.getElementById("vinculoResponsavel").value.trim();
+  try{
+    const busca = async email => {
+      const r = await api("/rest/v1/profiles?email=eq." + encodeURIComponent(email) + "&select=id,nome,email,papel");
+      return r && r[0];
+    };
+    const aluna = await busca(emailAluna), resp = await busca(emailResp);
+    if(!aluna) { alert("Não achei uma conta com o e-mail da aluna. Ela já se cadastrou no app?"); return; }
+    if(!resp) { alert("Não achei uma conta com o e-mail do responsável. Ele já se cadastrou no app?"); return; }
+    await api("/rest/v1/vinculos", {
+      method: "POST", headers: {"Prefer": "resolution=ignore-duplicates,return=minimal"},
+      body: {aluna_id: aluna.id, responsavel_id: resp.id}
+    });
+    alert("Vínculo criado! " + (resp.nome || resp.email) + " já acompanha " + (aluna.nome || aluna.email) + ". 🎉");
+    carregarAcompanhamento();
+  }catch(e){ alert("Não consegui vincular: " + e.message); }
+}
+
+/* ---------- Tela Acompanhamento = conta + acompanhamento + visão local ---------- */
+function telaResponsavel(){
+  let conta;
+  if(!supabaseConfigurado()){
+    conta = '<section class="card"><h2>Conta e sincronização 🔐</h2>' +
+      '<p class="suave">A sincronização com login ainda não foi configurada nesta cópia do app. ' +
+      'Enquanto isso, tudo funciona neste aparelho, como sempre funcionou. ' +
+      'Quando o administrador preencher a URL e a chave do Supabase e republicar, esta tela ganha login, ' +
+      'sincronização do progresso e acompanhamento em tempo real.</p></section>';
+  }else if(!sessao){
+    conta = '<section class="card"><h2>Entrar ou criar conta 🔐</h2>' +
+      '<p class="suave">Com a conta, o progresso da aluna sincroniza e o responsável acompanha de outro aparelho. ' +
+      'Sem conta, o app continua funcionando neste aparelho.</p>' +
+      '<label class="rotulo-campo">Nome (só no cadastro)</label><input class="campo" id="contaNome" autocomplete="name" placeholder="Seu nome">' +
+      '<label class="rotulo-campo">E-mail</label><input class="campo" id="contaEmail" type="email" autocomplete="email" placeholder="voce@exemplo.com">' +
+      '<label class="rotulo-campo">Senha</label><input class="campo" id="contaSenha" type="password" autocomplete="current-password" placeholder="Pelo menos 6 caracteres">' +
+      '<label class="rotulo-campo">Sou… (só no cadastro)</label><select class="campo" id="contaPapel">' +
+      '<option value="aluna">Aluna</option><option value="responsavel">Responsável</option></select>' +
+      '<button class="btn" onclick="entrar()">Entrar</button>' +
+      '<button class="btn2" onclick="cadastrar()">Criar conta</button></section>';
+  }else{
+    const papelTxt = meuPerfil ? ({aluna: "Aluna", responsavel: "Responsável", admin: "Administrador"})[meuPerfil.papel] : "carregando…";
+    conta = '<section class="card"><h2>Acompanhamento 👨‍👧</h2>' +
+      '<p class="suave">Conectado como <b>' + esc((meuPerfil && meuPerfil.nome) || sessao.user.email) + '</b> (' + esc(papelTxt) + ').</p>' +
+      '<div id="areaAcompanhamento"><p class="suave">Carregando…</p></div>' +
+      (meuPerfil && meuPerfil.papel === "admin" ? '<div id="areaGestao"></div>' : "") +
+      '<button class="btn2" onclick="sair()">Sair da conta</button></section>';
+  }
+  const local = '<div id="visaoLocal"></div>';
+  mostrar(conta + local);
+  // Reaproveita a visão local antiga (índice, backup) sem duplicar código:
+  const alvo = document.getElementById("visaoLocal");
+  const app = document.getElementById("app");
+  const antes = app.innerHTML;
+  telaResponsavelLocal();
+  const visaoLocalHtml = app.innerHTML;
+  app.innerHTML = antes;
+  document.getElementById("visaoLocal").innerHTML =
+    '<p class="suave" style="margin:4px 2px">Neste aparelho:</p>' + visaoLocalHtml;
+  if(supabaseConfigurado() && sessao){
+    (async function(){
+      if(!meuPerfil) await carregarMeuPerfil().catch(function(){});
+      carregarAcompanhamento();
+      carregarGestaoAdmin();
+    })();
+  }
+}
+
+/* ---------- Partida: restaura sessão e sincroniza pendências ---------- */
+carregarSessao();
+if(supabaseConfigurado() && sessao){
+  carregarMeuPerfil().then(function(){ sincronizar(); }).catch(function(){});
+}
+
+ir("inicio");
  }catch(_){alert("Não consegui importar: confira se colou o JSON completo exportado pelo app.");}}
 function zerarDados(){if(confirm("Zerar TODOS os dados de estudo neste aparelho? Essa ação não tem volta.")){
  estado=estadoVazio();salvar();alert("Dados zerados. Um novo começo! 🌱");ir("inicio");}}
