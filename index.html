@@ -707,6 +707,8 @@ function nomeArquivoSeguro(nome){
  return String(nome||"arquivo.pdf").normalize("NFD").replace(/[\u0300-\u036f]/g,"")
   .replace(/[^a-zA-Z0-9._-]+/g,"-").replace(/^-+|-+$/g,"")||"arquivo.pdf";}
 async function enviarArquivoMeta(caminho,file,jaTentou){
+ if(!jaTentou&&typeof garantirSessaoValida==="function"&&!(await garantirSessaoValida()))
+  throw erroSessaoExpirada();
  const resp=await fetch(SUPABASE_URL+"/storage/v1/object/ponte/"+
   caminho.split("/").map(encodeURIComponent).join("/"),{
   method:"POST",
@@ -714,16 +716,23 @@ async function enviarArquivoMeta(caminho,file,jaTentou){
    "Authorization":"Bearer "+sessaoConta.access_token,
    "Content-Type":file.type||"application/pdf"},
   body:file});
- if(resp.status===401&&!jaTentou&&typeof renovarSessao==="function"&&await renovarSessao())
-  return enviarArquivoMeta(caminho,file,true);
- if(!resp.ok){const t=await resp.text().catch(()=>"");
-  throw new Error("upload do arquivo ("+resp.status+") "+t.slice(0,160));}
+ if(!resp.ok){
+  const t=await resp.text().catch(()=>"");
+  if(!jaTentou&&typeof sinalTokenExpirado==="function"&&sinalTokenExpirado(resp.status,t)
+     &&typeof renovarSessao==="function"&&await renovarSessao())
+   return enviarArquivoMeta(caminho,file,true);
+  console.error("Falha no upload do arquivo da meta:",resp.status,t);
+  if(typeof sinalTokenExpirado==="function"&&sinalTokenExpirado(resp.status,t))
+   throw erroSessaoExpirada();
+  throw new Error("Não consegui enviar o arquivo agora.");}
  return caminho;}
 /* Envia os arquivos ao bucket privado "ponte" (pasta do próprio usuário) e
    registra o pedido na tabela "envios", para o Wander preparar a meta. */
 async function enviarMetaParaPreparacao(pl,arquivosComFile){
  if(typeof sessaoConta==="undefined"||!sessaoConta||!sessaoConta.user)
   throw new Error("sem login");
+ if(typeof garantirSessaoValida==="function"&&!(await garantirSessaoValida()))
+  throw erroSessaoExpirada();
  const uid=sessaoConta.user.id;
  const enviados=[];
  for(const item of (arquivosComFile||[])){
@@ -779,7 +788,8 @@ async function criarPlanoEdital(){
    alert("Meta criada e edital enviado! 🎉 Ela entrou em preparação: vamos mapear disciplinas e pesos e preparar as questões. Não é leitura automática instantânea — assim que estiver pronta, a prova inicial libera aqui.");
   }catch(e){
    pl.meta.status="aguardando-edital";pl.meta.envioPendente=true;salvar();
-   alert("Plano criado, mas o envio do edital não completou ("+e.message+"). Ele ficou como “aguardando envio do edital”: abra Meus planos e toque em Enviar o edital para tentar de novo.");
+   console.error("Falha ao enviar nova meta:",e);
+   alert("Plano criado e guardado, mas o envio do edital não completou. "+mensagemErroEnvio(e));
   }
  }else{
   alert("Plano criado! 🌱 Para enviar o edital com segurança, entre na sua conta na aba Acompanhar e depois toque em “Enviar o edital” neste plano.");
@@ -822,11 +832,14 @@ async function criarPlanoManual(){
  raiz.planos.push(pl);ativarPlano(pl.id);salvar();
  if(precisaBanco){
   const logado=typeof sessaoConta!=="undefined"&&!!sessaoConta;
+  let pedidoFalhou=false;
   if(logado){
    try{await enviarMetaParaPreparacao(pl,[]);salvar();}
-   catch(_){pl.meta.envioPendente=true;salvar();}
+   catch(e){pedidoFalhou=true;pl.meta.envioPendente=true;salvar();console.error("Falha ao registrar nova meta manual:",e);
+    alert("Meta criada e guardada, mas o pedido de preparação ainda não foi enviado. "+mensagemErroEnvio(e));}
   }
-  alert("Meta criada! 🎉 As disciplinas novas ("+novas.join(", ")+") entraram em preparação do banco de questões. Assim que estiver pronto, a prova inicial libera aqui para registrar sua linha de base.");
+  if(!pedidoFalhou)
+   alert("Meta criada! 🎉 As disciplinas novas ("+novas.join(", ")+") entraram em preparação do banco de questões. Assim que estiver pronto, a prova inicial libera aqui para registrar sua linha de base.");
  }else{
   alert("Plano criado e pronto para estudar! 🌱 Agora faça a prova inicial dele para registrar a linha de base.");
  }
@@ -886,7 +899,8 @@ async function enviarEditalDoPlano(id){
   ir("inicio");
  }catch(e){
   pl.meta.envioPendente=true;salvar();
-  alert("Não consegui enviar agora ("+e.message+"). Seu plano continua guardado; tente de novo em Meus planos → Enviar o edital.");
+  console.error("Falha ao reenviar material da meta:",e);
+  alert("Não consegui enviar agora. Seu plano continua guardado. "+mensagemErroEnvio(e));
   telaPlanos();
  }}
 function telaPlanos(){telaAtual="inicio";
@@ -962,7 +976,8 @@ const SUPABASE_URL = "https://wxcpxjisvuiugmhcoafq.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_VPelQO_9rBsxTc-7fwMJfw_rDbOCYGZ";
 const CHAVE_SESSAO = "rumoMatiasSessao";
 const CHAVE_PENDENTE = "rumoMatiasSyncPendente";
-let sessaoConta = null;        // {access_token, refresh_token, user:{id,email}}
+let sessaoConta = null;        // {access_token, refresh_token, expires_at, user:{id,email}}
+let renovacaoEmCurso = null;
 let meuPerfil = null;     // {id,nome,email,papel}
 let syncTimer = null, sincronizando = false, ultimoSyncMsg = "";
 
@@ -974,8 +989,52 @@ function salvarSessao(){ if(sessaoConta) localStorage.setItem(CHAVE_SESSAO, JSON
   else localStorage.removeItem(CHAVE_SESSAO); }
 function carregarSessao(){ try{ sessaoConta = JSON.parse(localStorage.getItem(CHAVE_SESSAO)); }catch(_){ sessaoConta = null; } }
 
+function expiracaoSessaoMs(){
+  if(!sessaoConta) return null;
+  if(sessaoConta.expires_at){
+    const v = Number(sessaoConta.expires_at);
+    if(v) return v > 1e12 ? v : v * 1000;
+  }
+  try{
+    const parte = String(sessaoConta.access_token || "").split(".")[1];
+    if(!parte) return null;
+    const json = atob(parte.replace(/-/g, "+").replace(/_/g, "/"));
+    const dados = JSON.parse(json);
+    return dados.exp ? dados.exp * 1000 : null;
+  }catch(_){ return null; }
+}
+function sessaoPertoDeExpirar(){
+  const exp = expiracaoSessaoMs();
+  return exp != null && exp - Date.now() < 60000;
+}
+function sinalTokenExpirado(status, texto){
+  const t = String(texto || "");
+  if(status === 401) return true;
+  return (status === 400 || status === 403)
+    && /(\"exp\" claim|exp claim|timestamp check failed|AccessDenied|Unauthorized|token.*expir|jwt.*expir|invalid.*token)/i.test(t);
+}
+function erroSessaoExpirada(){
+  const e = new Error("Sua sessão expirou. Entre de novo na aba Acompanhar e toque em Enviar o edital para reenviar.");
+  e.sessaoExpirada = true;
+  return e;
+}
+function mensagemErroEnvio(e){
+  if(e && e.sessaoExpirada)
+    return "Sua sessão expirou: entre de novo na aba Acompanhar e depois toque em Meus planos → Enviar o edital para reenviar.";
+  return "Confira sua internet e tente de novo em Meus planos → Enviar o edital.";
+}
+async function garantirSessaoValida(){
+  if(!sessaoConta || !sessaoConta.access_token) return false;
+  if(!sessaoPertoDeExpirar()) return true;
+  if(!sessaoConta.refresh_token) return false;
+  return renovarSessao();
+}
 async function api(caminho, opcoes){
   opcoes = opcoes || {};
+  const ehAuth = caminho.indexOf("/auth/v1/") === 0;
+  if(!ehAuth && sessaoConta && sessaoConta.access_token && !opcoes.semRefresh){
+    if(!(await garantirSessaoValida())) throw erroSessaoExpirada();
+  }
   const cab = Object.assign({
     "apikey": SUPABASE_ANON_KEY,
     "Content-Type": "application/json"
@@ -985,35 +1044,46 @@ async function api(caminho, opcoes){
     method: opcoes.method || "GET", headers: cab,
     body: opcoes.body ? JSON.stringify(opcoes.body) : undefined
   });
-  if(resp.status === 401 && sessaoConta && sessaoConta.refresh_token && !opcoes.semRefresh){
+  const texto = await resp.text();
+  if(!ehAuth && !resp.ok && sinalTokenExpirado(resp.status, texto)
+     && sessaoConta && sessaoConta.refresh_token && !opcoes.semRefresh){
     if(await renovarSessao()){
       opcoes.semRefresh = true;
       return api(caminho, opcoes);
     }
+    console.error("Sessão expirada e renovação falhou:", resp.status, texto);
+    throw erroSessaoExpirada();
   }
-  const texto = await resp.text();
   let dados = null; try{ dados = texto ? JSON.parse(texto) : null; }catch(_){}
   if(!resp.ok){
     const msg = (dados && (dados.msg || dados.message || dados.error_description || dados.error)) || ("Erro " + resp.status);
+    console.error("Erro na chamada ao Supabase:", caminho, resp.status, texto);
     throw new Error(msg);
   }
   return dados;
 }
 async function renovarSessao(){
+  if(renovacaoEmCurso) return renovacaoEmCurso;
+  renovacaoEmCurso = (async function(){
   try{
+    if(!sessaoConta || !sessaoConta.refresh_token) return false;
     const resp = await fetch(SUPABASE_URL + "/auth/v1/token?grant_type=refresh_token", {
       method: "POST",
       headers: {"apikey": SUPABASE_ANON_KEY, "Content-Type": "application/json"},
       body: JSON.stringify({refresh_token: sessaoConta.refresh_token})
     });
-    if(!resp.ok) return false;
+    if(!resp.ok){ console.error("Renovação de sessão recusada:", resp.status); return false; }
     const d = await resp.json();
     sessaoConta.access_token = d.access_token;
     sessaoConta.refresh_token = d.refresh_token || sessaoConta.refresh_token;
+    sessaoConta.expires_at = d.expires_at || (d.expires_in ? Math.floor(Date.now()/1000) + d.expires_in : null);
     if(d.user) sessaoConta.user = d.user;
     salvarSessao();
     return true;
-  }catch(_){ return false; }
+  }catch(e){ console.error("Falha ao renovar sessão:", e); return false; }
+  })();
+  try{ return await renovacaoEmCurso; }
+  finally{ renovacaoEmCurso = null; }
 }
 
 /* ---------- Mesclagem de progresso: união, sem perder respostas ---------- */
@@ -1150,7 +1220,10 @@ async function sincronizar(){
     localStorage.removeItem(CHAVE_PENDENTE);
     ultimoSyncMsg = "Progresso sincronizado às " + new Date().toLocaleTimeString("pt-BR") + " ✅";
   }catch(e){
-    ultimoSyncMsg = "Sem sincronizar agora (" + e.message + "). Seu progresso está salvo neste aparelho e sobe quando houver internet.";
+    console.error("Falha ao sincronizar progresso:", e);
+    ultimoSyncMsg = (e && e.sessaoExpirada)
+      ? "Sua sessão expirou. Entre de novo na aba Acompanhar para sincronizar; seu progresso está salvo neste aparelho."
+      : "Sem sincronizar agora. Seu progresso está salvo neste aparelho e sobe quando houver internet.";
   }finally{
     sincronizando = false;
     const el = document.getElementById("statusSync");
@@ -1185,7 +1258,7 @@ async function entrar(){
     const d = await api("/auth/v1/token?grant_type=password", {
       method: "POST", body: {email: email, password: senha}
     });
-    sessaoConta = {access_token: d.access_token, refresh_token: d.refresh_token, user: d.user};
+    sessaoConta = {access_token: d.access_token, refresh_token: d.refresh_token, expires_at: d.expires_at || (d.expires_in ? Math.floor(Date.now()/1000) + d.expires_in : null), user: d.user};
     salvarSessao();
     await carregarMeuPerfil();
     await sincronizar();
@@ -1208,7 +1281,7 @@ async function cadastrar(){
       body: {email: email, password: senha, data: {nome: nome, papel: papel}}
     });
     if(d && d.access_token){
-      sessaoConta = {access_token: d.access_token, refresh_token: d.refresh_token, user: d.user};
+      sessaoConta = {access_token: d.access_token, refresh_token: d.refresh_token, expires_at: d.expires_at || (d.expires_in ? Math.floor(Date.now()/1000) + d.expires_in : null), user: d.user};
       salvarSessao();
       await carregarMeuPerfil();
       await sincronizar();

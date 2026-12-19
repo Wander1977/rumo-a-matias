@@ -2,7 +2,7 @@
 // Cache versionado: ao publicar uma versão nova do app, troque o número da
 // versão abaixo. O index usa network-first para nunca prender versão antiga;
 // os demais arquivos do pacote usam cache-first.
-const VERSAO = 'rumo-a-matias-v8-admin-metas';
+const VERSAO = 'rumo-a-matias-v9-sessao-envio';
 const ARQUIVOS = [
   './',
   './index.html',
