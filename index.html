@@ -76,6 +76,15 @@ label.rotulo-campo{display:block;margin-top:12px;font-weight:700;font-size:14px}
 .linha-tempo{border-top:1px solid var(--borda);padding:12px 0}.linha-tempo:first-of-type{border-top:0}
 .plano-item{border-top:1px solid var(--borda);padding:14px 0}.plano-item:first-of-type{border-top:0}
 .check-disc{display:flex;gap:10px;align-items:center;padding:9px 0;border-bottom:1px solid var(--borda)}.check-disc input{width:22px;height:22px;flex:0 0 22px}
+.caminho-meta{display:flex;gap:10px;margin-top:12px}.caminho-meta button{flex:1;background:#fff;border:2px solid var(--borda);color:var(--texto);line-height:1.4}
+.caminho-meta button.sel{border-color:var(--azul);background:#eff6ff;color:var(--azul)}
+.dias-semana{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}.dias-semana label{display:flex;gap:6px;align-items:center;background:#f4f8ff;border:1px solid var(--borda);border-radius:99px;padding:8px 12px;font-size:14px}
+.dias-semana input{width:18px;height:18px}
+.linha-disc-nova{display:flex;gap:8px;align-items:flex-end;margin-top:8px}.linha-disc-nova .cresce{flex:1}.linha-disc-nova .peso{width:110px}
+.linha-disc-nova button{background:#fee2e2;color:var(--vermelho);padding:12px}
+input[type=file].campo{width:100%;border:1px dashed var(--azul2);border-radius:12px;padding:12px;font:inherit;margin-top:8px;background:#f4f8ff;color:var(--texto)}
+.status-meta{display:inline-block;border-radius:99px;padding:3px 10px;font-size:12px;font-weight:700;background:#fffbeb;color:#92400e;border:1px solid #fde68a}
+.status-meta.pronta{background:#f0fdf4;color:var(--verde);border-color:#bbf7d0}
 </style>
 </head>
 <body>
@@ -117,11 +126,43 @@ function normalizarProgresso(p){const est=Object.assign(progressoVazio(),p||{});
  if(!Array.isArray(est.dias))est.dias=[];if(!est.plano||typeof est.plano!=="object")est.plano={};
  if(!Array.isArray(est.evolucao))est.evolucao=[];if(!est.linhaBase)est.linhaBase=null;return est;}
 function disciplinasValidas(lista){const nomes=DISCIPLINAS.map(d=>d.nome);
- const ok=Array.isArray(lista)?lista.filter(n=>nomes.includes(n)):[];return ok.length?ok:nomes.slice();}
-function novoPlano(nome,objetivo,dataProva,disciplinas,progresso,id){const agora=Date.now();
+ // lista ausente = todas as do banco; lista vazia explícita = nenhuma ainda
+ // (meta em preparação, aguardando edital ou banco de questões).
+ if(!Array.isArray(lista))return nomes.slice();
+ return lista.filter(n=>nomes.includes(n));}
+/* ---------- Nova meta: metadados vindos do edital ou do cadastro manual ----------
+   plano.meta = {fonte:"edital"|"manual",concurso,cargo,banca,dataProva,horasDia,
+   diasSemana:[],disciplinasInformadas:[{nome,questoes}],arquivos:[{tipo,nome,
+   tamanho,caminho}],status:"aguardando-edital"|"em-preparacao"|
+   "banco-em-preparacao"|"pronta",envioId,enviadoEm,envioPendente,atualizadoEm} */
+const STATUS_META={"aguardando-edital":"⏳ Aguardando envio do edital",
+ "em-preparacao":"🛠️ Meta em preparação",
+ "banco-em-preparacao":"🛠️ Banco de questões em preparação",
+ "pronta":"✅ Meta pronta para estudar"};
+function normalizarMeta(m){if(!m||typeof m!=="object")return null;
+ const arquivos=Array.isArray(m.arquivos)?m.arquivos.filter(a=>a&&a.nome).map(a=>({
+  tipo:a.tipo||"arquivo",nome:String(a.nome),tamanho:a.tamanho||null,
+  caminho:a.caminho||null})):[];
+ const discs=Array.isArray(m.disciplinasInformadas)?m.disciplinasInformadas
+  .filter(d=>d&&d.nome).map(d=>({nome:String(d.nome),
+   questoes:(d.questoes==null||d.questoes==="")?null:Number(d.questoes)||null})):[];
+ return{fonte:m.fonte==="edital"?"edital":"manual",
+  concurso:m.concurso||"",cargo:m.cargo||"",banca:m.banca||"",
+  dataProva:m.dataProva||"",horasDia:(m.horasDia==null||m.horasDia==="")?null:Number(m.horasDia)||null,
+  diasSemana:Array.isArray(m.diasSemana)?m.diasSemana.map(String):[],
+  disciplinasInformadas:discs,arquivos:arquivos,
+  status:STATUS_META[m.status]?m.status:"pronta",
+  envioId:m.envioId||null,enviadoEm:m.enviadoEm||null,
+  envioPendente:!!m.envioPendente,atualizadoEm:m.atualizadoEm||null};}
+function metaEmPreparacao(pl){const m=pl&&pl.meta;
+ return !!(m&&m.status&&m.status!=="pronta");}
+function rotuloStatusMeta(pl){const m=pl&&pl.meta;if(!m||!m.status)return "";
+ return '<span class="status-meta'+(m.status==="pronta"?" pronta":"")+'">'+
+  esc(STATUS_META[m.status]||m.status)+'</span>';}
+function novoPlano(nome,objetivo,dataProva,disciplinas,progresso,id,meta){const agora=Date.now();
  return{id:id||("plano-"+agora.toString(36)+Math.random().toString(36).slice(2,8)),
   nome:nome||"Meu plano",objetivo:objetivo||"",dataProva:dataProva||"",
-  disciplinas:disciplinasValidas(disciplinas),arquivado:false,
+  disciplinas:disciplinasValidas(disciplinas),arquivado:false,meta:normalizarMeta(meta),
   criadoEm:agora,atualizadoEm:agora,progresso:normalizarProgresso(progresso)};}
 function estadoVazio(){const plano=novoPlano("Rumo à Matias","Passar na prova da Fundação Matias Machline","",null,null,"plano-rumo-a-matias");
  return{versao:2,planoAtivoId:plano.id,planos:[plano]};}
@@ -131,6 +172,8 @@ function migrarEstado(e){
    p.id=p.id||("plano-"+Math.random().toString(36).slice(2,10));
    p.nome=p.nome||"Meu plano";p.objetivo=p.objetivo||"";p.dataProva=p.dataProva||"";
    p.disciplinas=disciplinasValidas(p.disciplinas);p.arquivado=!!p.arquivado;
+   p.meta=normalizarMeta(p.meta);
+   if(p.meta&&p.meta.dataProva&&!p.dataProva)p.dataProva=p.meta.dataProva;
    p.criadoEm=p.criadoEm||Date.now();p.atualizadoEm=p.atualizadoEm||p.criadoEm;
    p.progresso=normalizarProgresso(p.progresso);return p;});
   let ativo=planos.find(pl=>pl.id===e.planoAtivoId&&!pl.arquivado)||planos.find(pl=>!pl.arquivado)||planos[0];
@@ -153,8 +196,9 @@ function salvar(){const pl=planoAtivo();if(pl){pl.progresso=estado;pl.atualizado
  localStorage.setItem(CHAVE,JSON.stringify(raiz));if(typeof agendarSync==="function")agendarSync();}
 function disciplinasDoPlano(pl){const nomes=disciplinasValidas(pl?pl.disciplinas:null);
  return DISCIPLINAS.filter(d=>nomes.includes(d.nome));}
+function planoAtivoEmPreparacao(){return metaEmPreparacao(planoAtivo());}
 function disciplinasAtivas(){return disciplinasDoPlano(planoAtivo());}
-function indiceDe(ef,discs){const lista=discs&&discs.length?discs:DISCIPLINAS;
+function indiceDe(ef,discs){const lista=Array.isArray(discs)?discs:DISCIPLINAS;
  const pesoTotal=lista.reduce((t,d)=>t+d.peso,0)||100;
  return Math.round(lista.reduce((t,d)=>t+(ef[d.nome]==null?0:ef[d.nome])*d.peso,0)/pesoTotal*100);}
 function indiceAtual(ef){return indiceDe(ef,disciplinasAtivas());}
@@ -227,6 +271,7 @@ function htmlResumoEvolucao(){if(precisaProvaInicial())return "";
  htmlMensagemEvolucao(anterior?deltaAnterior:0,!anterior,ultima.ts)+
  '<button class="btn2" onclick="telaEvolucao()">Ver minha evolução completa</button></section>';}
 function telaEvolucao(){telaAtual="inicio";
+ if(planoAtivoEmPreparacao()){telaMetaEmPreparacao();return;}
  if(precisaProvaInicial()){telaProvaInicial();return;}
  garantirPontoDePartida();const base=estado.linhaBase;const efAgora=eficaciasDisciplinas();
  const idxAgora=indiceAtual(efAgora);const deltaBase=idxAgora-base.indice;
@@ -249,6 +294,39 @@ function telaEvolucao(){telaAtual="inicio";
  '</section><section class="card"><h2>Cada avaliação, cada avanço 🌱</h2>'+itens+
  '<button class="btn" onclick="ir(\'estudar\')">Ver o que estudar agora</button>'+
  '<button class="btn2" onclick="ir(\'inicio\')">Voltar ao início</button></section>');}
+function htmlDetalhesMeta(pl){const m=pl.meta;if(!m)return "";
+ const dias={seg:"segunda",ter:"terça",qua:"quarta",qui:"quinta",sex:"sexta",sab:"sábado",dom:"domingo"};
+ const partes=[];
+ if(m.concurso)partes.push("<b>Meta:</b> "+esc(m.concurso)+(m.cargo?" · "+esc(m.cargo):""));
+ if(m.banca)partes.push("<b>Banca:</b> "+esc(m.banca));
+ if(m.dataProva)partes.push("<b>Prova em:</b> "+esc(new Date(m.dataProva+"T12:00:00").toLocaleDateString("pt-BR")));
+ if(m.horasDia)partes.push("<b>Ritmo:</b> "+esc(String(m.horasDia).replace(".",","))+" hora(s) por dia"+
+  (m.diasSemana.length?" · "+m.diasSemana.map(d=>dias[d]||d).join(", "):""));
+ if(m.disciplinasInformadas.length)partes.push("<b>Disciplinas informadas:</b> "+
+  m.disciplinasInformadas.map(d=>esc(d.nome)+(d.questoes?" ("+d.questoes+" questões)":"")).join(", "));
+ if(m.arquivos.length)partes.push("<b>Arquivos:</b> "+
+  m.arquivos.map(a=>esc(a.nome)+(a.caminho?" ✅ enviado":" ⏳ ainda não enviado")).join(", "));
+ return partes.length?'<p class="suave" style="line-height:1.7">'+partes.join("<br>")+'</p>':"";}
+function htmlMetaEmPreparacao(){const pl=planoAtivo();const m=pl.meta||{};
+ const logado=typeof sessaoConta!=="undefined"&&!!sessaoConta;
+ let texto="",acao="";
+ if(m.status==="aguardando-edital"){
+  texto="Seu plano já está criado e guardado. Para montarmos as disciplinas, os pesos e as questões no padrão da sua prova, precisamos receber o <b>edital</b>."+
+   (logado?" É só anexar o PDF aqui embaixo que ele é enviado na hora."
+    :" Entre na sua conta na aba <b>Acompanhar</b> e depois volte aqui para enviar o edital com segurança.");
+  acao='<button class="btn" onclick="telaEnviarEdital(\''+pl.id+'\')">📄 Enviar o edital agora</button>'+
+   (logado?"":'<button class="btn2" onclick="ir(\'responsavel\')">Entrar na minha conta</button>');
+ }else if(m.status==="em-preparacao"){
+  texto="Recebemos o seu material! 🎉 Sua meta entrou em <b>preparação</b>: vamos ler o edital"+(m.arquivos.some(a=>a.tipo==="prova")?" e a prova anterior":"")+
+   ", mapear disciplinas e pesos e preparar questões no padrão da banca. Não é leitura automática instantânea — é um cuidado feito para o plano nascer certo. Assim que estiver pronto, a <b>prova inicial</b> libera aqui e sua transformação começa a ser medida.";
+ }else{
+  texto="Sua meta está registrada com as disciplinas que você informou. 🎉 Agora o <b>banco de questões</b> dessas disciplinas entra em preparação, no padrão da sua prova. Assim que estiver pronto, a <b>prova inicial</b> libera aqui para registrar sua linha de base e mostrar cada avanço depois dos estudos.";
+  acao='<button class="btn2" onclick="telaEnviarEdital(\''+pl.id+'\')">📄 Anexar edital ou prova anterior (ajuda na preparação)</button>';
+ }
+ return '<section class="card"><h2>'+esc(pl.nome)+' 🌱</h2><p>'+rotuloStatusMeta(pl)+'</p>'+
+  '<p style="line-height:1.65">'+texto+'</p>'+htmlDetalhesMeta(pl)+acao+
+  '<button class="btn2" onclick="telaPlanos()">Meus planos · estudar em outro plano</button></section>';}
+function telaMetaEmPreparacao(){mostrar(htmlMetaEmPreparacao());}
 function telaProvaInicial(){mostrar('<section class="card" style="text-align:center"><h2>Antes de estudar, sua prova inicial 📸</h2>'+
  '<p style="line-height:1.6">Para mostrar a <b>transformação da sua eficácia</b>, primeiro precisamos da foto do seu ponto de partida: o <b>simulado diagnóstico</b>, no formato da prova.</p>'+
  '<p class="suave" style="line-height:1.6">Não é para tirar nota boa agora — é só o começo da história. Depois dos estudos, cada nova avaliação mostra o quanto você avançou em relação a essa linha de base. Você consegue! 💪</p>'+
@@ -269,7 +347,10 @@ function mostrar(html){document.getElementById("app").innerHTML=html;window.scro
 function ir(tela){telaAtual=tela;pararCronometro();
  ({inicio:telaInicio,treino:telaTreino,simulado:telaSimulado,estudar:telaEstudar,erros:telaErros,responsavel:telaResponsavel}[tela]||telaInicio)();}
 document.querySelectorAll("#menu button").forEach(b=>b.addEventListener("click",()=>ir(b.dataset.tela)));
-function telaInicio(){const ef=eficaciasDisciplinas(),idx=indiceAtual(ef);
+function telaInicio(){if(planoAtivoEmPreparacao()){
+  mostrar(htmlCartaoPlanoAtual()+'<section class="card boasvindas"><img src="avatar.png" alt="Bonequinha da Jamilly, de uniforme azul e mochila, segurando um livro"><div><h2>Oi, Jamilly! 👋</h2><p class="suave">Sua nova meta já está a caminho. Um passo de cada vez, você consegue!</p></div></section>'+
+  htmlMetaEmPreparacao());return;}
+ const ef=eficaciasDisciplinas(),idx=indiceAtual(ef);
  const parcial=disciplinasAtivas().some(d=>ef[d.nome]==null);
  const vencidas=Object.values(estado.revisoes).filter(r=>r.proxima<=Date.now()).length;
  const top=assuntos()[0];
@@ -287,10 +368,12 @@ function telaInicio(){const ef=eficaciasDisciplinas(),idx=indiceAtual(ef);
  '<button class="btn2" onclick="telaLaudo(null)">Ver meu laudo</button></section>'+
  (precisaProvaInicial()?'<section class="card"><h2>Sua transformação começa aqui 🌱</h2><p class="suave" style="line-height:1.6">Antes de treinar, faça a <b>prova inicial</b>: ela registra sua linha de base para, depois dos estudos, cada avanço ficar evidente. Sem medo da nota de hoje — ela é só o ponto de partida.</p><button class="btn" onclick="telaProvaInicial()">Fazer a prova inicial</button></section>':htmlResumoEvolucao())+
  '<section class="card"><h2>Eficácia por disciplina</h2>'+disciplinasAtivas().map(d=>barra(d.nome,ef[d.nome],"vale "+d.peso+" questões")).join("")+'</section>');}
-function telaTreino(){if(precisaProvaInicial()){telaProvaInicial();return;}const ef=eficaciasDisciplinas();
+function telaTreino(){if(planoAtivoEmPreparacao()){telaMetaEmPreparacao();return;}
+ if(precisaProvaInicial()){telaProvaInicial();return;}const ef=eficaciasDisciplinas();
  mostrar('<section class="card"><h2>Treinar por disciplina</h2><p class="suave">Sessões de 10 questões, com correção e explicação na hora. Marque também sua confiança: sei, acho ou chutei.</p>'+
  disciplinasAtivas().map(d=>'<button class="disc" onclick="iniciarTreino(\''+esc(d.nome)+'\')"><span><b>'+esc(d.nome)+'</b><br><span class="suave pequeno">vale '+d.peso+' questões na prova</span></span><b>'+pct(ef[d.nome])+'</b></button>').join("")+'</section>');}
-function iniciarTreino(disciplina,assunto){if(precisaProvaInicial()){telaProvaInicial();return;}const pool=QUESTOES.filter(q=>q.d===disciplina&&(!assunto||q.a===assunto));
+function iniciarTreino(disciplina,assunto){if(planoAtivoEmPreparacao()){telaMetaEmPreparacao();return;}
+ if(precisaProvaInicial()){telaProvaInicial();return;}const pool=QUESTOES.filter(q=>q.d===disciplina&&(!assunto||q.a===assunto));
  sessao={tipo:"treino",titulo:assunto?assunto+" · "+disciplina:disciplina,questoes:escolherQuestoes(pool,Math.min(10,pool.length)),i:0,sel:null,conf:null,conferida:false,acertos:0,inicio:Date.now()};
  telaQuestaoSessao();}
 function treinarAssunto(disciplina,assunto){if(disciplina)iniciarTreino(disciplina,assunto);else ir("treino");}
@@ -342,7 +425,8 @@ function distribuicaoSimulado(tipo){const discs=disciplinasAtivas();const dist={
   dist[d.nome]=base;resto-=base;return{nome:d.nome,frac:exato-base};}).sort((a,b)=>b.frac-a.frac);
  for(let i=0;resto>0&&partes.length;i=(i+1)%partes.length){dist[partes[i].nome]++;resto--;}
  return dist;}
-function telaSimulado(){const dist=distribuicaoSimulado("completo");
+function telaSimulado(){if(planoAtivoEmPreparacao()){telaMetaEmPreparacao();return;}
+ const dist=distribuicaoSimulado("completo");
  const total=Object.values(dist).reduce((t,n)=>t+n,0);
  const detalhe=disciplinasAtivas().map(d=>d.nome+" "+dist[d.nome]).join(", ");
  mostrar('<section class="card"><h2>Simulado no formato da prova 📝</h2>'+
@@ -351,7 +435,8 @@ function telaSimulado(){const dist=distribuicaoSimulado("completo");
  '<button class="btn2" onclick="iniciarSimulado(\'completo\')">Simulado completo</button>'+
  '<button class="btn2" onclick="iniciarSimulado(\'rapido\')">Simulado rápido · 20 questões · 1 hora</button>'+
  (estado.simulados.length?'<h3>Histórico</h3>'+estado.simulados.slice().reverse().map(s=>'<p class="suave">'+new Date(s.ts).toLocaleDateString("pt-BR")+' · '+esc(s.tipo)+' · <b>'+s.nota+'/'+s.total+'</b> · índice '+s.indice+'/100</p>').join(""):'<p class="suave">Nenhum simulado ainda. Comece pelo diagnóstico para descobrir seu ponto de partida!</p>')+'</section>');}
-function iniciarSimulado(tipo){if(precisaProvaInicial()&&tipo!=="diagnostico"){telaProvaInicial();return;}
+function iniciarSimulado(tipo){if(planoAtivoEmPreparacao()){telaMetaEmPreparacao();return;}
+ if(precisaProvaInicial()&&tipo!=="diagnostico"){telaProvaInicial();return;}
  const dist=distribuicaoSimulado(tipo);
  let questoes=[];for(const d of disciplinasAtivas())questoes=questoes.concat(escolherQuestoes(QUESTOES.filter(q=>q.d===d.nome),dist[d.nome]||0));
  sim={tipo:tipo,questoes:questoes,i:0,respostas:questoes.map(()=>({alt:null,conf:null,tempo:0})),
@@ -426,7 +511,8 @@ function telaLaudo(simulado){telaAtual="inicio";const ef=eficaciasDisciplinas(),
  '<h3>Acertos por confiança</h3><p class="suave">😎 Sei: '+porConf.sei[0]+'/'+porConf.sei[1]+' · 🤔 Acho: '+porConf.acho[0]+'/'+porConf.acho[1]+' · 🎲 Chutei: '+porConf.chutei[0]+'/'+porConf.chutei[1]+'</p>'+
  '<button class="btn" onclick="ir(\'estudar\')">Ver o que estudar agora</button>'+
  '<button class="btn2" onclick="ir(\'inicio\')">Voltar ao início</button></section>');}
-function telaEstudar(){if(precisaProvaInicial()){telaProvaInicial();return;}const fila=assuntos().filter(a=>!a.dominado).slice(0,8);
+function telaEstudar(){if(planoAtivoEmPreparacao()){telaMetaEmPreparacao();return;}
+ if(precisaProvaInicial()){telaProvaInicial();return;}const fila=assuntos().filter(a=>!a.dominado).slice(0,8);
  const dominados=assuntos().filter(a=>a.dominado);
  mostrar('<section class="card"><h2>O que estudar agora 🧭</h2><p class="suave">Fila ordenada pelo ganho esperado: assuntos que mais caem na prova e onde sua eficácia ainda está baixa vêm primeiro.</p>'+
  fila.map((a,i)=>'<div style="border-top:1px solid var(--borda);padding:10px 0"><b>'+(i+1)+'. '+esc(a.assunto)+'</b> <span class="suave">· '+esc(a.disciplina)+'</span>'+
@@ -445,7 +531,8 @@ function planoSemanaHtml(){const top=assuntos().filter(a=>!a.dominado).slice(0,2
 function marcarPlano(i,feito){const chave=chaveSemana();
  if(!estado.plano[chave])estado.plano[chave]=[];
  estado.plano[chave][i]=feito;registrarDia();salvar();}
-function telaErros(){if(precisaProvaInicial()){telaProvaInicial();return;}const agora=Date.now();
+function telaErros(){if(planoAtivoEmPreparacao()){telaMetaEmPreparacao();return;}
+ if(precisaProvaInicial()){telaProvaInicial();return;}const agora=Date.now();
  const itens=Object.entries(estado.revisoes).map(([qid,r])=>({q:$q[qid],r:r})).filter(x=>x.q)
   .sort((x,y)=>x.r.proxima-y.r.proxima);
  const vencidas=itens.filter(x=>x.r.proxima<=agora);
@@ -461,7 +548,20 @@ function iniciarRevisao(){const agora=Date.now();
  if(!qs.length)return;
  sessao={tipo:"revisao",titulo:"Revisão do dia",questoes:embaralhar(qs),i:0,sel:null,conf:null,conferida:false,acertos:0,inicio:Date.now()};
  telaQuestaoSessao();}
-function telaResponsavelLocal(){const ef=eficaciasDisciplinas(),idx=indiceProntidao(ef);
+function telaResponsavelLocal(){
+ if(planoAtivoEmPreparacao()){const pl=planoAtivo();
+  mostrar('<section class="card"><h2>'+esc(pl.nome)+' 🌱</h2><p>'+rotuloStatusMeta(pl)+'</p>'+
+  htmlDetalhesMeta(pl)+
+  '<p class="suave" style="line-height:1.6">Quando a preparação terminar, a prova inicial libera e o acompanhamento da eficácia começa da linha de base.</p>'+
+  '<button class="btn2" onclick="telaPlanos()">Meus planos</button></section>'+
+  '<section class="card"><h2>Progresso salvo neste aparelho</h2>'+
+  '<p class="suave">Os dados ficam no navegador deste aparelho. Exporte para guardar uma cópia ou levar para outro aparelho.</p>'+
+  '<button class="btn2" onclick="exportarProgresso()">⬇ Exportar progresso (JSON)</button>'+
+  '<h3>Importar progresso</h3><textarea id="importar" placeholder="Cole aqui o JSON exportado"></textarea>'+
+  '<button class="btn2" onclick="importarProgresso()">⬆ Importar</button>'+
+  '<button class="btn-perigo" onclick="zerarDados()">Zerar todos os dados</button></section>');
+  return;}
+ const ef=eficaciasDisciplinas(),idx=indiceProntidao(ef);
  const ultimo=estado.simulados[estado.simulados.length-1];
  const criticos=assuntos().filter(a=>a.respostas.length&&!a.dominado).slice(0,5);
  const chave=chaveSemana(),feitos=(estado.plano[chave]||[]).filter(Boolean).length;
@@ -503,25 +603,292 @@ function metricasPlano(pl){const prog=pl.progresso,discs=disciplinasDoPlano(pl);
 function htmlCartaoPlanoAtual(){const pl=planoAtivo();if(!pl)return "";
  return '<section class="card"><h2>Meu plano de estudos 📚</h2>'+
  '<p style="margin:4px 0"><b>'+esc(pl.nome)+'</b>'+(pl.objetivo?' <span class="suave">· '+esc(pl.objetivo)+'</span>':"")+'</p>'+
- '<p class="suave pequeno">'+esc(pl.disciplinas.join(", "))+
+ '<p class="suave pequeno">'+esc(pl.disciplinas.length?pl.disciplinas.join(", "):
+  ((pl.meta&&pl.meta.disciplinasInformadas.length)?pl.meta.disciplinasInformadas.map(d=>d.nome).join(", "):"disciplinas a definir pelo edital"))+
  (pl.dataProva?' · prova em '+esc(new Date(pl.dataProva+"T12:00:00").toLocaleDateString("pt-BR")):"")+'</p>'+
+ (pl.meta&&pl.meta.status?'<p style="margin:6px 0">'+rotuloStatusMeta(pl)+'</p>':"")+
  '<button class="btn2" onclick="telaPlanos()">Meus planos ('+raiz.planos.filter(p=>!p.arquivado).length+') · trocar ou criar</button></section>';}
 function htmlItemPlano(pl){const m=metricasPlano(pl);const ativo=pl.id===raiz.planoAtivoId;
  const quando=m.ultimaAtividade?new Date(m.ultimaAtividade).toLocaleDateString("pt-BR"):"—";
  return '<div class="plano-item"><p style="margin:0"><b>'+esc(pl.nome)+'</b>'+
  (ativo?' <span class="chip">plano atual</span>':"")+(pl.arquivado?' <span class="chip">arquivado</span>':"")+'</p>'+
  (pl.objetivo?'<p class="suave" style="margin:4px 0">'+esc(pl.objetivo)+'</p>':"")+
- '<p class="suave pequeno" style="margin:4px 0">'+esc(pl.disciplinas.join(", "))+
+ '<p class="suave pequeno" style="margin:4px 0">'+esc(pl.disciplinas.length?pl.disciplinas.join(", "):
+  ((pl.meta&&pl.meta.disciplinasInformadas.length)?pl.meta.disciplinasInformadas.map(d=>d.nome).join(", "):"disciplinas a definir pelo edital"))+
  (pl.dataProva?' · prova em '+esc(new Date(pl.dataProva+"T12:00:00").toLocaleDateString("pt-BR")):"")+'</p>'+
- '<p style="margin:6px 0">Índice de prontidão <b>'+m.indice+'/100</b>'+
- (m.delta==null?' · ainda sem prova inicial':' · evolução desde a linha de base: '+textoDelta(m.delta))+
- ' · última atividade: '+quando+'</p>'+
+ (pl.meta&&pl.meta.status?'<p style="margin:6px 0">'+rotuloStatusMeta(pl)+'</p>':"")+
+ (metaEmPreparacao(pl)
+  ?'<p style="margin:6px 0">A prova inicial libera quando a preparação terminar. 🌱</p>'
+  :'<p style="margin:6px 0">Índice de prontidão <b>'+m.indice+'/100</b>'+
+   (m.delta==null?' · ainda sem prova inicial':' · evolução desde a linha de base: '+textoDelta(m.delta))+
+   ' · última atividade: '+quando+'</p>')+
+ (pl.meta&&(pl.meta.status==="aguardando-edital"||pl.meta.status==="banco-em-preparacao")
+  ?'<button class="btn2" onclick="telaEnviarEdital(\''+pl.id+'\')">📄 '+
+   (pl.meta.status==="aguardando-edital"?"Enviar o edital":"Anexar edital ou prova anterior")+'</button>':"")+
  (pl.arquivado
   ?'<button class="btn2" onclick="desarquivarPlano(\''+pl.id+'\')">Desarquivar e estudar neste plano</button>'
   :(ativo?"":'<button class="btn" onclick="trocarPlano(\''+pl.id+'\')">Estudar neste plano</button>')+
    '<div class="linha-botoes"><button class="btn2" onclick="renomearPlano(\''+pl.id+'\')">Renomear</button>'+
    '<button class="btn2" onclick="arquivarPlano(\''+pl.id+'\')">Arquivar</button></div>')+
  '<button class="btn-perigo" onclick="excluirPlano(\''+pl.id+'\')">Excluir plano</button></div>';}
+const DIAS_SEMANA_META=[["seg","Seg"],["ter","Ter"],["qua","Qua"],["qui","Qui"],["sex","Sex"],["sab","Sáb"],["dom","Dom"]];
+function htmlDiasSemanaMeta(prefixo){
+ return '<label class="rotulo-campo">Dias da semana para estudar</label><div class="dias-semana">'+
+ DIAS_SEMANA_META.map(d=>'<label><input type="checkbox" class="'+prefixo+'Dia" value="'+d[0]+'">'+d[1]+'</label>').join("")+'</div>';}
+function htmlCamposMeta(prefixo){
+ return '<label class="rotulo-campo">Nome do concurso / meta *</label>'+
+ '<input class="campo" id="'+prefixo+'Nome" placeholder="Ex.: Petrobras, concurso da prefeitura, ENEM…">'+
+ '<label class="rotulo-campo">Cargo (se tiver)</label>'+
+ '<input class="campo" id="'+prefixo+'Cargo" placeholder="Ex.: Técnico de operação">'+
+ '<label class="rotulo-campo">Banca (se souber)</label>'+
+ '<input class="campo" id="'+prefixo+'Banca" placeholder="Ex.: Cebraspe, FGV, Fundação…">'+
+ '<label class="rotulo-campo">Data da prova (se já souber)</label>'+
+ '<input class="campo" id="'+prefixo+'Data" type="date">'+
+ '<label class="rotulo-campo">Horas de estudo por dia</label>'+
+ '<input class="campo" id="'+prefixo+'Horas" type="number" min="0" step="0.5" inputmode="decimal" placeholder="Ex.: 2">'+
+ htmlDiasSemanaMeta(prefixo);}
+function lerCamposMeta(prefixo){
+ const val=id=>{const el=document.getElementById(id);return el?el.value.trim():"";};
+ const horas=val(prefixo+"Horas");
+ return{concurso:val(prefixo+"Nome"),cargo:val(prefixo+"Cargo"),banca:val(prefixo+"Banca"),
+  dataProva:val(prefixo+"Data"),horasDia:horas===""?null:Number(horas),
+  diasSemana:Array.from(document.querySelectorAll("."+prefixo+"Dia"))
+   .filter(c=>c.checked).map(c=>c.value)};}
+function validarCamposMeta(dados){
+ if(!dados.concurso){alert("Dê um nome à meta, para você reconhecer o plano depois. 🙂");return false;}
+ if(dados.horasDia!=null&&(!(dados.horasDia>0)||dados.horasDia>24)){
+  alert("Informe as horas de estudo por dia como um número entre 0 e 24, ou deixe em branco.");return false;}
+ return true;}
+function alternarCaminhoMeta(caminho){
+ const edital=document.getElementById("formMetaEdital");
+ const manual=document.getElementById("formMetaManual");
+ if(edital)edital.classList.toggle("oculto",caminho!=="edital");
+ if(manual)manual.classList.toggle("oculto",caminho!=="manual");
+ const bE=document.getElementById("btnCaminhoEdital"),bM=document.getElementById("btnCaminhoManual");
+ if(bE)bE.classList.toggle("sel",caminho==="edital");
+ if(bM)bM.classList.toggle("sel",caminho==="manual");}
+function htmlLinhaDisciplinaManual(){
+ return '<div class="linha-disc-nova"><div class="cresce">'+
+ '<label class="rotulo-campo">Disciplina</label>'+
+ '<input class="campo disc-nova-nome" placeholder="Ex.: Direito Administrativo">'+
+ '</div><div class="peso"><label class="rotulo-campo">Questões</label>'+
+ '<input class="campo disc-nova-questoes" type="number" min="0" step="1" inputmode="numeric" placeholder="se souber">'+
+ '</div><button type="button" onclick="removerDisciplinaManual(this)" aria-label="Remover disciplina">✕</button></div>';}
+function adicionarDisciplinaManual(){
+ const caixa=document.getElementById("metaManualDiscNovas");
+ if(caixa)caixa.insertAdjacentHTML("beforeend",htmlLinhaDisciplinaManual());}
+function removerDisciplinaManual(btn){
+ const linha=btn.closest(".linha-disc-nova");if(linha)linha.remove();}
+function normalizarNomeDisc(nome){
+ return String(nome||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim();}
+function disciplinaDoBanco(nome){
+ const alvo=normalizarNomeDisc(nome);
+ return DISCIPLINAS.find(d=>normalizarNomeDisc(d.nome)===alvo)||null;}
+function objetivoDaMeta(dados){
+ return "Passar em "+dados.concurso+(dados.cargo?" · "+dados.cargo:"");}
+function resumoMetaMensagem(pl){
+ const m=pl.meta||{};
+ const linhas=["Nova meta criada no app Rumo à Matias (plataforma de estudos).",
+  "Plano: "+pl.nome+" ("+pl.id+")",
+  "Fonte: "+(m.fonte==="edital"?"edital anexado":"cadastro manual"),
+  "Concurso/meta: "+(m.concurso||pl.nome)];
+ if(m.cargo)linhas.push("Cargo: "+m.cargo);
+ if(m.banca)linhas.push("Banca: "+m.banca);
+ if(m.dataProva)linhas.push("Data da prova: "+m.dataProva);
+ if(m.horasDia)linhas.push("Horas de estudo por dia: "+m.horasDia);
+ if(m.diasSemana&&m.diasSemana.length)linhas.push("Dias disponíveis: "+m.diasSemana.join(", "));
+ if(m.disciplinasInformadas&&m.disciplinasInformadas.length)
+  linhas.push("Disciplinas informadas: "+m.disciplinasInformadas
+   .map(d=>d.nome+(d.questoes?" ("+d.questoes+" questões)":"")).join(", "));
+ linhas.push("Pedido: preparar disciplinas, pesos e banco de questões desta meta; "+
+  "depois a prova inicial registra a linha de base e a evolução mostra a transformação.");
+ return linhas.join("\n");}
+function nomeArquivoSeguro(nome){
+ return String(nome||"arquivo.pdf").normalize("NFD").replace(/[\u0300-\u036f]/g,"")
+  .replace(/[^a-zA-Z0-9._-]+/g,"-").replace(/^-+|-+$/g,"")||"arquivo.pdf";}
+async function enviarArquivoMeta(caminho,file,jaTentou){
+ const resp=await fetch(SUPABASE_URL+"/storage/v1/object/ponte/"+
+  caminho.split("/").map(encodeURIComponent).join("/"),{
+  method:"POST",
+  headers:{"apikey":SUPABASE_ANON_KEY,
+   "Authorization":"Bearer "+sessaoConta.access_token,
+   "Content-Type":file.type||"application/pdf"},
+  body:file});
+ if(resp.status===401&&!jaTentou&&typeof renovarSessao==="function"&&await renovarSessao())
+  return enviarArquivoMeta(caminho,file,true);
+ if(!resp.ok){const t=await resp.text().catch(()=>"");
+  throw new Error("upload do arquivo ("+resp.status+") "+t.slice(0,160));}
+ return caminho;}
+/* Envia os arquivos ao bucket privado "ponte" (pasta do próprio usuário) e
+   registra o pedido na tabela "envios", para o Wander preparar a meta. */
+async function enviarMetaParaPreparacao(pl,arquivosComFile){
+ if(typeof sessaoConta==="undefined"||!sessaoConta||!sessaoConta.user)
+  throw new Error("sem login");
+ const uid=sessaoConta.user.id;
+ const enviados=[];
+ for(const item of (arquivosComFile||[])){
+  const caminho=uid+"/metas/"+pl.id+"/"+item.tipo+"-"+Date.now()+"-"+
+   nomeArquivoSeguro(item.file.name);
+  await enviarArquivoMeta(caminho,item.file,false);
+  enviados.push({tipo:item.tipo,nome:item.file.name,
+   tamanho:item.file.size||null,caminho:caminho});
+ }
+ const arquivosMeta=(pl.meta.arquivos||[]).filter(a=>a.caminho).concat(enviados);
+ const registro=await api("/rest/v1/envios",{method:"POST",
+  headers:{"Prefer":"return=representation"},
+  body:{projeto:"Nova meta: "+(pl.meta.concurso||pl.nome),
+   mensagem:resumoMetaMensagem(pl),
+   arquivos:arquivosMeta.map(a=>({caminho:a.caminho,nome:a.nome,
+    tamanho:a.tamanho,tipo:a.tipo})),
+   status:"enviado"}});
+ pl.meta.arquivos=arquivosMeta;
+ pl.meta.envioId=(registro&&registro[0]&&registro[0].id)||pl.meta.envioId||null;
+ pl.meta.enviadoEm=Date.now();pl.meta.envioPendente=false;
+ pl.meta.atualizadoEm=Date.now();pl.atualizadoEm=Date.now();
+ return registro;}
+function arquivoPdfValido(file){
+ return !!file&&(/\.pdf$/i.test(file.name||"")||file.type==="application/pdf");}
+async function criarPlanoEdital(){
+ const dados=lerCamposMeta("metaEdital");
+ if(!validarCamposMeta(dados))return;
+ const campos=[["edital","metaEditalArquivo","o edital"],
+  ["prova","metaProvaArquivo","a prova anterior"],
+  ["gabarito","metaGabaritoArquivo","o gabarito"]];
+ const escolhidos=[];
+ for(const [tipo,id,rotulo] of campos){
+  const el=document.getElementById(id);
+  const file=el&&el.files&&el.files[0];
+  if(file){
+   if(!arquivoPdfValido(file)){alert("O arquivo de "+rotulo+" precisa ser PDF. 🙂");return;}
+   escolhidos.push({tipo:tipo,file:file});
+  }
+ }
+ if(!escolhidos.some(a=>a.tipo==="edital")){
+  alert("Anexe o edital em PDF: é dele que montamos disciplinas, pesos e questões da sua meta. 📄");return;}
+ const meta=Object.assign({},dados,{fonte:"edital",disciplinasInformadas:[],
+  arquivos:escolhidos.map(a=>({tipo:a.tipo,nome:a.file.name,
+   tamanho:a.file.size||null,caminho:null})),
+  status:"aguardando-edital",envioPendente:true,atualizadoEm:Date.now()});
+ const pl=novoPlano(dados.concurso,objetivoDaMeta(dados),dados.dataProva,[],null,null,meta);
+ raiz.planos.push(pl);ativarPlano(pl.id);salvar();
+ const logado=typeof sessaoConta!=="undefined"&&!!sessaoConta;
+ if(logado){
+  try{
+   await enviarMetaParaPreparacao(pl,escolhidos);
+   pl.meta.status="em-preparacao";pl.meta.atualizadoEm=Date.now();salvar();
+   alert("Meta criada e edital enviado! 🎉 Ela entrou em preparação: vamos mapear disciplinas e pesos e preparar as questões. Não é leitura automática instantânea — assim que estiver pronta, a prova inicial libera aqui.");
+  }catch(e){
+   pl.meta.status="aguardando-edital";pl.meta.envioPendente=true;salvar();
+   alert("Plano criado, mas o envio do edital não completou ("+e.message+"). Ele ficou como “aguardando envio do edital”: abra Meus planos e toque em Enviar o edital para tentar de novo.");
+  }
+ }else{
+  alert("Plano criado! 🌱 Para enviar o edital com segurança, entre na sua conta na aba Acompanhar e depois toque em “Enviar o edital” neste plano.");
+ }
+ ir("inicio");}
+async function criarPlanoManual(){
+ const dados=lerCamposMeta("metaManual");
+ if(!validarCamposMeta(dados))return;
+ const doBanco=Array.from(document.querySelectorAll(".metaManualDisc"))
+  .filter(c=>c.checked).map(c=>c.value);
+ const informadas=[];const novas=[];
+ const registrarInformada=(nome,questoes)=>{
+  const existente=informadas.find(d=>normalizarNomeDisc(d.nome)===normalizarNomeDisc(nome));
+  if(existente){if(questoes)existente.questoes=questoes;}
+  else informadas.push({nome:nome,questoes:questoes||null});};
+ doBanco.forEach(nome=>{
+  const d=DISCIPLINAS.find(x=>x.nome===nome);
+  registrarInformada(nome,d?d.peso:null);});
+ document.querySelectorAll(".linha-disc-nova").forEach(linha=>{
+  const nomeEl=linha.querySelector(".disc-nova-nome");
+  const qEl=linha.querySelector(".disc-nova-questoes");
+  const nome=nomeEl?nomeEl.value.trim():"";
+  if(!nome)return;
+  const questoes=qEl&&qEl.value!==""?Number(qEl.value)||null:null;
+  const doBancoMatch=disciplinaDoBanco(nome);
+  if(doBancoMatch){
+   if(!doBanco.includes(doBancoMatch.nome))doBanco.push(doBancoMatch.nome);
+   registrarInformada(doBancoMatch.nome,questoes||doBancoMatch.peso);
+  }else{
+   if(!novas.some(n=>normalizarNomeDisc(n)===normalizarNomeDisc(nome)))novas.push(nome);
+   registrarInformada(nome,questoes);
+  }});
+ if(!informadas.length){
+  alert("Informe pelo menos uma disciplina: marque as do banco atual ou escreva as da sua prova. 🙂");return;}
+ const precisaBanco=novas.length>0;
+ const meta=Object.assign({},dados,{fonte:"manual",disciplinasInformadas:informadas,
+  arquivos:[],status:precisaBanco?"banco-em-preparacao":"pronta",
+  envioPendente:precisaBanco,atualizadoEm:Date.now()});
+ const pl=novoPlano(dados.concurso,objetivoDaMeta(dados),dados.dataProva,doBanco,null,null,meta);
+ raiz.planos.push(pl);ativarPlano(pl.id);salvar();
+ if(precisaBanco){
+  const logado=typeof sessaoConta!=="undefined"&&!!sessaoConta;
+  if(logado){
+   try{await enviarMetaParaPreparacao(pl,[]);salvar();}
+   catch(_){pl.meta.envioPendente=true;salvar();}
+  }
+  alert("Meta criada! 🎉 As disciplinas novas ("+novas.join(", ")+") entraram em preparação do banco de questões. Assim que estiver pronto, a prova inicial libera aqui para registrar sua linha de base.");
+ }else{
+  alert("Plano criado e pronto para estudar! 🌱 Agora faça a prova inicial dele para registrar a linha de base.");
+ }
+ ir("inicio");}
+function telaEnviarEdital(id){
+ const pl=raiz.planos.find(p=>p.id===id);if(!pl){telaPlanos();return;}
+ telaAtual="inicio";
+ const logado=typeof sessaoConta!=="undefined"&&!!sessaoConta;
+ const aguardando=pl.meta&&pl.meta.status==="aguardando-edital";
+ mostrar('<section class="card"><h2>Enviar material da meta 📄</h2>'+
+ '<p><b>'+esc(pl.nome)+'</b></p><p>'+rotuloStatusMeta(pl)+'</p>'+
+ htmlDetalhesMeta(pl)+
+ (logado
+  ?'<p class="suave" style="line-height:1.6">Anexe o <b>edital em PDF</b>'+(aguardando?"":" (se tiver)")+
+   ' e, se tiver, uma <b>prova anterior</b> e o <b>gabarito</b>. Com esse material preparamos disciplinas, pesos e questões no padrão da sua prova. Não é leitura automática instantânea: sua meta entra em preparação e a prova inicial libera quando estiver pronta.</p>'+
+   '<label class="rotulo-campo">Edital (PDF)'+(aguardando?" *":"")+'</label>'+
+   '<input class="campo" id="reenvioEdital" type="file" accept="application/pdf,.pdf">'+
+   '<label class="rotulo-campo">Prova anterior (PDF, se tiver)</label>'+
+   '<input class="campo" id="reenvioProva" type="file" accept="application/pdf,.pdf">'+
+   '<label class="rotulo-campo">Gabarito (PDF, se tiver)</label>'+
+   '<input class="campo" id="reenvioGabarito" type="file" accept="application/pdf,.pdf">'+
+   '<button class="btn" onclick="enviarEditalDoPlano(\''+pl.id+'\')">Enviar para preparação</button>'
+  :'<p style="line-height:1.65">Para enviar o edital com segurança, primeiro <b>entre na sua conta</b> na aba Acompanhar. Depois volte em Meus planos e toque em “Enviar o edital” neste plano. Seu plano já está guardado aqui no aparelho. 🌱</p>'+
+   '<button class="btn" onclick="ir(\'responsavel\')">Entrar na minha conta</button>')+
+ '<button class="btn2" onclick="telaPlanos()">Voltar aos meus planos</button></section>');}
+async function enviarEditalDoPlano(id){
+ const pl=raiz.planos.find(p=>p.id===id);if(!pl)return;
+ if(typeof sessaoConta==="undefined"||!sessaoConta){
+  alert("Entre na sua conta na aba Acompanhar para enviar o edital.");ir("responsavel");return;}
+ const campos=[["edital","reenvioEdital","o edital"],
+  ["prova","reenvioProva","a prova anterior"],["gabarito","reenvioGabarito","o gabarito"]];
+ const escolhidos=[];
+ for(const [tipo,elId,rotulo] of campos){
+  const el=document.getElementById(elId);
+  const file=el&&el.files&&el.files[0];
+  if(file){
+   if(!arquivoPdfValido(file)){alert("O arquivo de "+rotulo+" precisa ser PDF. 🙂");return;}
+   escolhidos.push({tipo:tipo,file:file});
+  }
+ }
+ const aguardando=pl.meta&&pl.meta.status==="aguardando-edital";
+ if(aguardando&&!escolhidos.some(a=>a.tipo==="edital")){
+  alert("Anexe o edital em PDF para enviar. 📄");return;}
+ if(!escolhidos.length&&!(pl.meta&&pl.meta.envioPendente)){
+  alert("Escolha pelo menos um arquivo em PDF para enviar.");return;}
+ // Guarda os nomes escolhidos mesmo se o envio falhar.
+ pl.meta.arquivos=(pl.meta.arquivos||[]).filter(a=>a.caminho)
+  .concat(escolhidos.map(a=>({tipo:a.tipo,nome:a.file.name,
+   tamanho:a.file.size||null,caminho:null})));
+ salvar();
+ try{
+  await enviarMetaParaPreparacao(pl,escolhidos);
+  if(aguardando)pl.meta.status="em-preparacao";
+  pl.meta.atualizadoEm=Date.now();
+  ativarPlano(pl.id);salvar();
+  alert("Material enviado! 🎉 Sua meta está em preparação. Assim que o plano estiver pronto, a prova inicial libera aqui.");
+  ir("inicio");
+ }catch(e){
+  pl.meta.envioPendente=true;salvar();
+  alert("Não consegui enviar agora ("+e.message+"). Seu plano continua guardado; tente de novo em Meus planos → Enviar o edital.");
+  telaPlanos();
+ }}
 function telaPlanos(){telaAtual="inicio";
  const ativos=raiz.planos.filter(p=>!p.arquivado);
  const arquivados=raiz.planos.filter(p=>p.arquivado);
@@ -530,28 +897,33 @@ function telaPlanos(){telaAtual="inicio";
  'Toque em <b>Estudar neste plano</b> para trocar: treinos, simulados e recomendações passam a ser daquele plano.</p>'+
  ativos.map(htmlItemPlano).join("")+
  (arquivados.length?'<h3>Arquivados</h3>'+arquivados.map(htmlItemPlano).join(""):"")+
- '</section><section class="card"><h2>Criar novo plano 🌱</h2>'+
- '<p class="suave" style="line-height:1.55">Por enquanto, as questões são as do <b>banco atual</b>, filtradas pelas disciplinas que você escolher. '+
- 'Novas metas com banco próprio, como a Petrobras, entram numa próxima etapa. O plano novo começa do zero e pede a própria prova inicial antes de estudar.</p>'+
- '<label class="rotulo-campo">Nome do plano</label><input class="campo" id="novoPlanoNome" placeholder="Ex.: Reforço de Matemática">'+
- '<label class="rotulo-campo">Objetivo / meta</label><input class="campo" id="novoPlanoObjetivo" placeholder="Ex.: Dominar Matemática para a prova">'+
- '<label class="rotulo-campo">Data da prova (se já souber)</label><input class="campo" id="novoPlanoData" type="date">'+
- '<h3>Disciplinas deste plano</h3>'+
- DISCIPLINAS.map(d=>'<label class="check-disc"><input type="checkbox" class="novoPlanoDisc" value="'+esc(d.nome)+'" checked><span><b>'+esc(d.nome)+'</b> <span class="suave pequeno">vale '+d.peso+' questões na prova atual</span></span></label>').join("")+
- '<button class="btn" onclick="criarPlano()">Criar plano e começar</button>'+
+ '</section><section class="card"><h2>Nova meta 🌱</h2>'+
+ '<p class="suave" style="line-height:1.6">Quer estudar para um concurso ou outra prova? Traga o que você já tem na mão e a plataforma monta o planejamento: '+
+ 'primeiro a <b>prova inicial</b> registra sua linha de base, depois cada avaliação mostra a <b>transformação da sua eficácia</b>.</p>'+
+ '<div class="caminho-meta">'+
+ '<button id="btnCaminhoEdital" class="sel" onclick="alternarCaminhoMeta(\'edital\')">📄 Tenho o edital<br><span class="suave pequeno">anexo o PDF e, se tiver, prova anterior</span></button>'+
+ '<button id="btnCaminhoManual" onclick="alternarCaminhoMeta(\'manual\')">✍️ Vou informar manualmente<br><span class="suave pequeno">concurso, disciplinas e ritmo</span></button></div>'+
+ '<div id="formMetaEdital">'+htmlCamposMeta("metaEdital")+
+ '<label class="rotulo-campo">Edital (PDF) *</label>'+
+ '<input class="campo" id="metaEditalArquivo" type="file" accept="application/pdf,.pdf">'+
+ '<label class="rotulo-campo">Prova anterior (PDF, se tiver)</label>'+
+ '<input class="campo" id="metaProvaArquivo" type="file" accept="application/pdf,.pdf">'+
+ '<label class="rotulo-campo">Gabarito (PDF, se tiver)</label>'+
+ '<input class="campo" id="metaGabaritoArquivo" type="file" accept="application/pdf,.pdf">'+
+ '<p class="suave pequeno" style="line-height:1.6">Com login ativo, os arquivos são enviados com segurança para preparação da meta: lemos o edital, mapeamos disciplinas e pesos e preparamos questões no padrão da banca. Não é leitura automática instantânea — sua meta entra em preparação e a prova inicial libera quando estiver pronta. Sem login, o plano fica criado aguardando o envio.</p>'+
+ '<button class="btn" onclick="criarPlanoEdital()">Criar plano com o edital</button></div>'+
+ '<div id="formMetaManual" class="oculto">'+htmlCamposMeta("metaManual")+
+ '<h3>Disciplinas do banco atual</h3>'+
+ '<p class="suave pequeno">Se a sua prova usa alguma destas, marque: o plano já nasce pronto para a prova inicial.</p>'+
+ DISCIPLINAS.map(d=>'<label class="check-disc"><input type="checkbox" class="metaManualDisc" value="'+esc(d.nome)+'"><span><b>'+esc(d.nome)+'</b> <span class="suave pequeno">vale '+d.peso+' questões na prova atual</span></span></label>').join("")+
+ '<h3>Outras disciplinas da sua prova</h3>'+
+ '<p class="suave pequeno">Escreva as disciplinas do seu concurso e, se souber, quantas questões vale cada uma. Disciplina nova entra em preparação do banco de questões.</p>'+
+ '<div id="metaManualDiscNovas">'+htmlLinhaDisciplinaManual()+'</div>'+
+ '<button class="btn2" onclick="adicionarDisciplinaManual()">+ Adicionar outra disciplina</button>'+
+ '<button class="btn" onclick="criarPlanoManual()">Criar plano manualmente</button></div>'+
  '<button class="btn2" onclick="ir(\'inicio\')">Voltar ao início</button></section>');}
 function trocarPlano(id){pararCronometro();sessao=null;sim=null;
  if(!ativarPlano(id))return;garantirPontoDePartida();salvar();ir("inicio");}
-function criarPlano(){const nome=document.getElementById("novoPlanoNome").value.trim();
- const objetivo=document.getElementById("novoPlanoObjetivo").value.trim();
- const data=document.getElementById("novoPlanoData").value;
- const discs=Array.from(document.querySelectorAll(".novoPlanoDisc")).filter(c=>c.checked).map(c=>c.value);
- if(!nome){alert("Dê um nome ao plano, para você reconhecer depois. 🙂");return;}
- if(!discs.length){alert("Escolha pelo menos uma disciplina para este plano.");return;}
- const pl=novoPlano(nome,objetivo,data,discs,null);
- raiz.planos.push(pl);ativarPlano(pl.id);salvar();
- alert("Plano criado! 🌱 Agora faça a prova inicial dele para registrar a linha de base.");
- ir("inicio");}
 function renomearPlano(id){const pl=raiz.planos.find(p=>p.id===id);if(!pl)return;
  const nome=prompt("Novo nome do plano:",pl.nome);
  if(nome==null)return;const limpo=nome.trim();
@@ -686,6 +1058,45 @@ function mesclarProgressoPlano(local, nuvem){
   };
 }
 
+function mesclarMeta(metaLocal, metaNuvem){
+  const a = normalizarMeta(metaLocal), b = normalizarMeta(metaNuvem);
+  if(!a) return b; if(!b) return a;
+  const posto = {"pronta":4,"em-preparacao":3,"banco-em-preparacao":3,"aguardando-edital":2};
+  let vencedor, perdedor;
+  if((posto[a.status]||0) !== (posto[b.status]||0)){
+    vencedor = (posto[a.status]||0) > (posto[b.status]||0) ? a : b;
+  }else{
+    vencedor = (a.atualizadoEm||0) >= (b.atualizadoEm||0) ? a : b;
+  }
+  perdedor = vencedor === a ? b : a;
+  const arquivos = new Map();
+  for(const arq of [].concat(perdedor.arquivos||[], vencedor.arquivos||[])){
+    const chave = arq.tipo+"|"+String(arq.nome).toLowerCase();
+    const atual = arquivos.get(chave);
+    if(!atual || (arq.caminho && !atual.caminho)) arquivos.set(chave, arq);
+  }
+  const discs = new Map();
+  for(const d of [].concat(perdedor.disciplinasInformadas||[], vencedor.disciplinasInformadas||[])){
+    const chave = d.nome.toLowerCase();
+    const atual = discs.get(chave);
+    if(!atual || (d.questoes && !atual.questoes)) discs.set(chave, d);
+  }
+  return Object.assign({}, perdedor, vencedor, {
+    concurso: vencedor.concurso || perdedor.concurso,
+    cargo: vencedor.cargo || perdedor.cargo,
+    banca: vencedor.banca || perdedor.banca,
+    dataProva: vencedor.dataProva || perdedor.dataProva,
+    horasDia: vencedor.horasDia != null ? vencedor.horasDia : perdedor.horasDia,
+    diasSemana: (vencedor.diasSemana&&vencedor.diasSemana.length) ? vencedor.diasSemana : perdedor.diasSemana,
+    disciplinasInformadas: Array.from(discs.values()),
+    arquivos: Array.from(arquivos.values()),
+    envioId: vencedor.envioId || perdedor.envioId,
+    enviadoEm: Math.max(vencedor.enviadoEm||0, perdedor.enviadoEm||0) || null,
+    envioPendente: vencedor.envioPendente && perdedor.envioPendente,
+    atualizadoEm: Math.max(vencedor.atualizadoEm||0, perdedor.atualizadoEm||0) || null
+  });
+}
+
 function mesclarProgresso(local, nuvem){
   const ra = migrarEstado(local), rb = migrarEstado(nuvem);
   const porId = new Map();
@@ -698,6 +1109,7 @@ function mesclarProgresso(local, nuvem){
       id: pl.id, nome: maisNovo.nome, objetivo: maisNovo.objetivo,
       dataProva: maisNovo.dataProva, disciplinas: maisNovo.disciplinas,
       arquivado: maisNovo.arquivado,
+      meta: mesclarMeta(pl.meta, outro.meta),
       criadoEm: Math.min(pl.criadoEm || Date.now(), outro.criadoEm || Date.now()),
       atualizadoEm: Math.max(pl.atualizadoEm || 0, outro.atualizadoEm || 0),
       progresso: mesclarProgressoPlano(pl.progresso, outro.progresso)
@@ -863,8 +1275,12 @@ function cartaoAluna(perfil, dados){
   const top = assuntosDe(est, discs).find(a => !a.dominado);
   const listaPlanos = dadosRaiz.planos.filter(p => !p.arquivado).map(p => {
     const m = metricasPlano(p);
+    if(metaEmPreparacao(p))
+      return '<p class="suave" style="margin:4px 0">📚 <b>' + esc(p.nome) + '</b> — ' +
+        esc(STATUS_META[p.meta.status] || p.meta.status) + '</p>';
     return '<p class="suave" style="margin:4px 0">📚 <b>' + esc(p.nome) + '</b> — índice ' + m.indice + '/100' +
-      (m.delta == null ? ' · ainda sem prova inicial' : ' · evolução ' + textoDelta(m.delta)) + '</p>';
+      (m.delta == null ? ' · ainda sem prova inicial' : ' · evolução ' + textoDelta(m.delta)) +
+      (p.meta && p.meta.status ? ' · ' + esc(STATUS_META[p.meta.status] || "") : '') + '</p>';
   }).join("");
   const recomendacao = top
     ? "O app está direcionando para <b>" + esc(top.assunto) + "</b> (" + esc(top.disciplina) +
