@@ -1390,6 +1390,111 @@ async function criarVinculo(){
   }catch(e){ alert("Não consegui vincular: " + e.message); }
 }
 
+/* ---------- Fila de metas em preparação (só administrador) ----------
+   Pedidos de nova meta ficam na tabela "envios" (projeto "Nova meta: ...")
+   e os arquivos no bucket privado "ponte". Quem libera a leitura para o
+   admin é o SQL supabase-admin-metas.sql; sem ele, a consulta volta vazia
+   ou com erro e a seção mostra um aviso claro, sem quebrar o Acompanhar. */
+let metasAdminPedidos = [];
+const STATUS_PEDIDO_META = {
+  "enviado": "📥 Aguardando preparação",
+  "em andamento": "🛠️ Em preparação",
+  "respondido": "✅ Preparada"
+};
+function tamanhoArquivoTxt(bytes){
+  if(bytes == null || isNaN(bytes)) return "";
+  if(bytes < 1024) return bytes + " B";
+  if(bytes < 1024 * 1024) return Math.round(bytes / 1024) + " KB";
+  return (bytes / (1024 * 1024)).toFixed(1).replace(".", ",") + " MB";
+}
+async function carregarMetasAdmin(){
+  const area = document.getElementById("areaMetasAdmin");
+  if(!area) return;
+  if(!sessaoConta || !meuPerfil || meuPerfil.papel !== "admin"){ area.innerHTML = ""; return; }
+  area.innerHTML = '<h3>Metas em preparação 🌱</h3><p class="suave">Carregando pedidos de nova meta…</p>';
+  try{
+    const pedidos = await api("/rest/v1/envios?projeto=like.Nova%20meta:*" +
+      "&select=id,dono,projeto,mensagem,arquivos,status,resposta,criado_em,respondido_em" +
+      "&order=criado_em.desc");
+    metasAdminPedidos = (pedidos || []).filter(p =>
+      String(p.projeto || "").indexOf("Nova meta:") === 0);
+    if(!metasAdminPedidos.length){
+      area.innerHTML = '<h3>Metas em preparação 🌱</h3>' +
+        '<p class="suave">Nenhum pedido de nova meta na fila. Quando alguém enviar um edital ' +
+        'ou cadastrar disciplinas novas, o pedido aparece aqui para você preparar. ' +
+        '(Se você sabe que já chegou um pedido e ele não aparece, confira se o SQL de ' +
+        'permissão do administrador já foi executado no Supabase.)</p>';
+      return;
+    }
+    area.innerHTML = '<h3>Metas em preparação 🌱 (' + metasAdminPedidos.length + ')</h3>' +
+      metasAdminPedidos.map((p, i) => {
+        const nome = String(p.projeto).replace(/^Nova meta:\s*/, "") || "(sem nome)";
+        const quando = p.criado_em
+          ? new Date(p.criado_em).toLocaleString("pt-BR") : "data não registrada";
+        const arquivos = (Array.isArray(p.arquivos) ? p.arquivos : []).map((a, j) =>
+          '<p class="suave" style="margin:4px 0">📄 <b>' + esc(a.nome || "arquivo") + '</b>' +
+          (a.tipo ? ' · ' + esc(a.tipo) : '') +
+          (a.tamanho ? ' · ' + tamanhoArquivoTxt(a.tamanho) : '') +
+          (a.caminho
+            ? ' <button class="btn2" style="width:auto;padding:4px 12px;margin-top:0" ' +
+              'onclick="baixarArquivoMetaAdmin(' + i + ',' + j + ')">⬇️ Baixar</button>'
+            : ' · <i>arquivo ainda não enviado</i>') + '</p>').join("");
+        const botoes =
+          (p.status !== "em andamento"
+            ? '<button class="btn2" onclick="mudarStatusMetaAdmin(' + i + ',\'em andamento\')">🛠️ Marcar em preparação</button>' : '') +
+          (p.status !== "respondido"
+            ? '<button class="btn-verde" onclick="mudarStatusMetaAdmin(' + i + ',\'respondido\')">✅ Marcar como preparada</button>' : '');
+        return '<div class="aluna-linha"><b>' + esc(nome) + '</b> ' +
+          '<span class="suave">' + esc(STATUS_PEDIDO_META[p.status] || p.status) +
+          ' · pedido em ' + esc(quando) + '</span>' +
+          (p.mensagem
+            ? '<p class="suave" style="white-space:pre-wrap;line-height:1.5;margin:8px 0">' +
+              esc(p.mensagem) + '</p>' : '') +
+          arquivos +
+          (p.resposta ? '<p class="suave">Resposta registrada: ' + esc(p.resposta) + '</p>' : '') +
+          botoes + '</div>';
+      }).join("");
+  }catch(e){
+    area.innerHTML = '<h3>Metas em preparação 🌱</h3>' +
+      '<p class="suave">Não consegui ler a fila de metas agora (' + esc(e.message) + '). ' +
+      'Pode ser que a permissão de administrador ainda não tenha sido ativada no banco ' +
+      '(SQL supabase-admin-metas.sql) ou que a conexão tenha falhado. ' +
+      'O restante do acompanhamento segue normal.</p>' +
+      '<button class="btn2" onclick="carregarMetasAdmin()">🔄 Tentar de novo</button>';
+  }
+}
+async function baixarArquivoMetaAdmin(i, j){
+  const pedido = metasAdminPedidos[i];
+  const arquivo = pedido && (pedido.arquivos || [])[j];
+  if(!arquivo || !arquivo.caminho) return;
+  try{
+    const caminho = String(arquivo.caminho).split("/").map(encodeURIComponent).join("/");
+    const dados = await api("/storage/v1/object/sign/ponte/" + caminho, {
+      method: "POST", body: {expiresIn: 3600}
+    });
+    const assinada = dados && (dados.signedURL || dados.signedUrl);
+    if(!assinada) throw new Error("o servidor não devolveu o link do arquivo");
+    window.open(SUPABASE_URL + "/storage/v1" + assinada, "_blank");
+  }catch(e){
+    alert("Não consegui baixar o arquivo: " + e.message);
+  }
+}
+async function mudarStatusMetaAdmin(i, status){
+  const pedido = metasAdminPedidos[i];
+  if(!pedido) return;
+  try{
+    await api("/rest/v1/envios?id=eq." + pedido.id, {
+      method: "PATCH", headers: {"Prefer": "return=minimal"},
+      body: {status: status,
+             respondido_em: status === "respondido" ? new Date().toISOString() : null}
+    });
+    pedido.status = status;
+    carregarMetasAdmin();
+  }catch(e){
+    alert("Não consegui atualizar o pedido: " + e.message);
+  }
+}
+
 /* ---------- Tela Acompanhamento = conta + acompanhamento + visão local ---------- */
 function telaResponsavel(){
   let conta;
@@ -1415,6 +1520,7 @@ function telaResponsavel(){
     conta = '<section class="card"><h2>Acompanhamento 👨‍👧</h2>' +
       '<p class="suave">Conectado como <b>' + esc((meuPerfil && meuPerfil.nome) || sessaoConta.user.email) + '</b> (' + esc(papelTxt) + ').</p>' +
       '<div id="areaAcompanhamento"><p class="suave">Carregando…</p></div>' +
+      (meuPerfil && meuPerfil.papel !== "admin" ? "" : '<div id="areaMetasAdmin"></div>') +
       (meuPerfil && meuPerfil.papel === "admin" ? '<div id="areaGestao"></div>' : "") +
       '<button class="btn2" onclick="sair()">Sair da conta</button></section>';
   }
@@ -1433,6 +1539,7 @@ function telaResponsavel(){
     (async function(){
       if(!meuPerfil) await carregarMeuPerfil().catch(function(){});
       carregarAcompanhamento();
+      carregarMetasAdmin();
       carregarGestaoAdmin();
     })();
   }
