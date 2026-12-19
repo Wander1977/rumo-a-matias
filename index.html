@@ -70,6 +70,10 @@ input.campo,select.campo{width:100%;border:1px solid var(--borda);border-radius:
 label.rotulo-campo{display:block;margin-top:12px;font-weight:700;font-size:14px}
 .aluna-linha{border-top:1px solid var(--borda);padding:12px 0}
 .status-sync{font-size:13px;color:var(--suave);margin-top:8px}
+.msg-evolucao{background:#f0fdf4;border:1px solid #bbf7d0;border-radius:12px;padding:12px 14px;margin-top:12px;line-height:1.55}
+.msg-evolucao.queda{background:#fffbeb;border-color:#fde68a}
+.delta-pos{color:var(--verde);font-weight:800}.delta-neg{color:var(--amarelo);font-weight:800}.delta-zero{color:var(--suave);font-weight:800}
+.linha-tempo{border-top:1px solid var(--borda);padding:12px 0}.linha-tempo:first-of-type{border-top:0}
 </style>
 </head>
 <body>
@@ -101,8 +105,9 @@ const $q={};QUESTOES.forEach(q=>$q[q.id]=q);
 const CHAVE="rumoMatiasV1";
 let estado=carregar();
 let telaAtual="inicio",sessao=null,sim=null,cronometroId=null;
-function estadoVazio(){return{respostas:[],simulados:[],revisoes:{},dias:[],plano:{}};}
-function carregar(){try{const e=JSON.parse(localStorage.getItem(CHAVE));return e&&e.respostas?Object.assign(estadoVazio(),e):estadoVazio();}catch(_){return estadoVazio();}}
+function estadoVazio(){return{respostas:[],simulados:[],revisoes:{},dias:[],plano:{},linhaBase:null,evolucao:[]};}
+function carregar(){try{const e=JSON.parse(localStorage.getItem(CHAVE));if(!e||!e.respostas)return estadoVazio();
+ const est=Object.assign(estadoVazio(),e);if(!Array.isArray(est.evolucao))est.evolucao=[];if(!est.linhaBase)est.linhaBase=null;return est;}catch(_){return estadoVazio();}}
 function salvar(){localStorage.setItem(CHAVE,JSON.stringify(estado));if(typeof agendarSync==="function")agendarSync();}
 function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
 function pct(e){return e==null?"—":Math.round(e*100)+"%";}
@@ -120,6 +125,84 @@ function assuntos(){const mapa={};for(const q of QUESTOES){const k=q.d+"|"+q.a;i
   a.dominado=dominado(a.respostas);return a;}).sort((x,y)=>y.prioridade-x.prioridade);}
 function barra(rotulo,e,extra){const classe=e==null?"":(e<0.5?"baixa":(e>=0.85?"alta":""));
  return '<div class="rotulo"><span>'+esc(rotulo)+(extra?' <span class="suave">'+esc(extra)+'</span>':"")+'</span><b>'+pct(e)+'</b></div><div class="barra '+classe+'"><i style="width:'+(e==null?0:Math.round(e*100))+'%"></i></div>';}
+/* ---------- Evolução da eficácia: linha de base, retratos e mensagens ---------- */
+function precisaProvaInicial(){return !estado.respostas.length&&!estado.linhaBase;}
+function retratoAtual(tipo,rotulo){const ef=eficaciasDisciplinas();const eficacias={};
+ for(const d of DISCIPLINAS)eficacias[d.nome]=ef[d.nome]==null?null:Math.round(ef[d.nome]*1000)/1000;
+ return{ts:Date.now(),tipo:tipo,rotulo:rotulo,indice:indiceProntidao(ef),eficacias:eficacias,respostas:estado.respostas.length};}
+function registrarEvolucao(tipo,rotulo){if(!Array.isArray(estado.evolucao))estado.evolucao=[];
+ const retrato=retratoAtual(tipo,rotulo);estado.evolucao.push(retrato);
+ if(!estado.linhaBase)estado.linhaBase=retrato;
+ salvar();return retrato;}
+function garantirPontoDePartida(){if(!Array.isArray(estado.evolucao))estado.evolucao=[];
+ if(estado.linhaBase)return false;
+ if(estado.evolucao.length){estado.linhaBase=estado.evolucao[0];salvar();return true;}
+ if(!estado.respostas.length)return false;
+ // Quem já estudava antes desta versão não é bloqueado nem refaz prova:
+ // o estado atual vira o ponto de partida, rotulado com honestidade.
+ registrarEvolucao("ponto-partida","Ponto de partida registrado");return true;}
+const MENSAGENS_EVOLUCAO={
+ base:["🌱 Esse é o seu ponto de partida. A partir daqui, cada estudo vira transformação que dá para ver. Você consegue!",
+  "📸 Foto do ponto de partida registrada! Agora é estudar um pouquinho de cada vez e assistir à sua eficácia crescer.",
+  "🚀 Começo registrado com coragem. O próximo retrato já vai mostrar o que o seu esforço construiu."],
+ grande:["🌟 Que salto bonito! Sua eficácia avançou de verdade — esse é o resultado do seu esforço aparecendo. Continue, você está no caminho!",
+  "🎉 Transformação em andamento! Um avanço desse tamanho mostra que o estudo está funcionando. Confie no processo e siga!",
+  "💪 Olha só o quanto você cresceu! Cada questão estudada virou avanço visível. Orgulhe-se e continue!"],
+ pequeno:["🌱 Avanço é avanço! Passo pequeno e constante é assim que a transformação acontece. Continue firme!",
+  "✨ Você subiu um degrau. É degrau sobre degrau que se chega lá — e você já está subindo.",
+  "📈 Crescendo! Mesmo devagar, sua eficácia está se movendo na direção certa. Um pouquinho todo dia faz diferença."],
+ estavel:["🧭 Você manteve o nível — e manter também é força. O próximo estudo é a chance de dar o próximo passo. Você consegue!",
+  "🌤️ Estabilidade é base sólida. Continue estudando com calma que o avanço vem; seu esforço está construindo isso.",
+  "💛 Segurar o nível mostra constância. Agora é só seguir o plano um dia de cada vez que a eficácia responde."],
+ queda:["💛 Hoje o retrato veio um pouquinho abaixo, e tudo bem: aprender tem dias assim. O próximo passo é revisar com calma e tentar de novo — você já provou que consegue avançar.",
+  "🌱 Uma oscilação não apaga sua transformação. Respire, olhe o que estudar agora e dê um passo pequeno hoje. A confiança continua!",
+  "🧭 Esse retrato só mostra onde reforçar. Cada erro revisado vira aprendizado, e o próximo retrato pode contar outra história. Siga firme!"]};
+function mensagemEvolucao(delta,ehBase,semente){const lista=ehBase?MENSAGENS_EVOLUCAO.base
+ :(delta>=5?MENSAGENS_EVOLUCAO.grande:delta>=1?MENSAGENS_EVOLUCAO.pequeno:delta===0?MENSAGENS_EVOLUCAO.estavel:MENSAGENS_EVOLUCAO.queda);
+ const i=Math.abs(Math.floor(semente||0))%lista.length;return lista[i];}
+function textoDelta(delta){if(delta>0)return '<span class="delta-pos">+'+delta+' pontos</span>';
+ if(delta<0)return '<span class="delta-neg">'+delta+' pontos</span>';
+ return '<span class="delta-zero">mesmo nível</span>';}
+function htmlMensagemEvolucao(delta,ehBase,semente){return '<div class="msg-evolucao'+(!ehBase&&delta<0?" queda":"")+'">'+
+ esc(mensagemEvolucao(delta,ehBase,semente))+'</div>';}
+function ultimaEvolucao(){return estado.evolucao&&estado.evolucao.length?estado.evolucao[estado.evolucao.length-1]:null;}
+function htmlResumoEvolucao(){if(precisaProvaInicial())return "";
+ garantirPontoDePartida();const base=estado.linhaBase,ultima=ultimaEvolucao();if(!base||!ultima)return "";
+ const deltaBase=ultima.indice-base.indice;
+ const anterior=estado.evolucao.length>1?estado.evolucao[estado.evolucao.length-2]:null;
+ const deltaAnterior=anterior?ultima.indice-anterior.indice:0;
+ return '<section class="card"><h2>Minha evolução 📈</h2>'+
+ '<p class="suave">Transformação da eficácia: você partiu de <b>'+base.indice+'/100</b> ('+esc(base.rotulo.toLowerCase())+') e está em <b>'+ultima.indice+'/100</b> — '+textoDelta(deltaBase)+' desde o ponto de partida.</p>'+
+ htmlMensagemEvolucao(anterior?deltaAnterior:0,!anterior,ultima.ts)+
+ '<button class="btn2" onclick="telaEvolucao()">Ver minha evolução completa</button></section>';}
+function telaEvolucao(){telaAtual="inicio";
+ if(precisaProvaInicial()){telaProvaInicial();return;}
+ garantirPontoDePartida();const base=estado.linhaBase;const efAgora=eficaciasDisciplinas();
+ const idxAgora=indiceProntidao(efAgora);const deltaBase=idxAgora-base.indice;
+ const itens=estado.evolucao.map((r,i)=>{const anterior=i>0?estado.evolucao[i-1]:null;
+  const dAnt=anterior?r.indice-anterior.indice:0;const dBase=r.indice-base.indice;
+  return '<div class="linha-tempo"><b>'+esc(r.rotulo)+'</b> <span class="suave">· '+
+  new Date(r.ts).toLocaleDateString("pt-BR")+' às '+new Date(r.ts).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"})+'</span>'+
+  '<p style="margin:6px 0">Índice <b>'+r.indice+'/100</b>'+
+  (anterior?' · desde a avaliação anterior: '+textoDelta(dAnt):' · ponto de partida')+
+  (i>0?' · desde a linha de base: '+textoDelta(dBase):'')+'</p>'+
+  htmlMensagemEvolucao(dAnt,i===0,r.ts)+'</div>';}).reverse().join("");
+ mostrar('<section class="card"><h2>Minha evolução 📈</h2>'+
+ '<p class="suave">A transformação da sua eficácia, retrato a retrato. Sem cobrança e sem comparação com ninguém: só você, de onde partiu até onde já chegou.</p>'+
+ '<div class="grade"><div class="numero"><b>'+base.indice+'/100</b><span>'+esc(base.rotulo)+'</span></div>'+
+ '<div class="numero"><b>'+idxAgora+'/100</b><span>agora</span></div></div>'+
+ '<p style="margin-top:12px">Desde o ponto de partida: '+textoDelta(deltaBase)+'.</p>'+
+ htmlMensagemEvolucao(deltaBase,estado.evolucao.length<=1,Date.now())+
+ '<h3>Eficácia por disciplina: de onde partiu → agora</h3>'+
+ DISCIPLINAS.map(d=>barra(d.nome,efAgora[d.nome],"partiu de "+pct(base.eficacias?base.eficacias[d.nome]:null))).join("")+
+ '</section><section class="card"><h2>Cada avaliação, cada avanço 🌱</h2>'+itens+
+ '<button class="btn" onclick="ir(\'estudar\')">Ver o que estudar agora</button>'+
+ '<button class="btn2" onclick="ir(\'inicio\')">Voltar ao início</button></section>');}
+function telaProvaInicial(){mostrar('<section class="card" style="text-align:center"><h2>Antes de estudar, sua prova inicial 📸</h2>'+
+ '<p style="line-height:1.6">Para mostrar a <b>transformação da sua eficácia</b>, primeiro precisamos da foto do seu ponto de partida: o <b>simulado diagnóstico</b>, no formato da prova.</p>'+
+ '<p class="suave" style="line-height:1.6">Não é para tirar nota boa agora — é só o começo da história. Depois dos estudos, cada nova avaliação mostra o quanto você avançou em relação a essa linha de base. Você consegue! 💪</p>'+
+ '<button class="btn" onclick="iniciarSimulado(\'diagnostico\')">Fazer a prova inicial (diagnóstico)</button>'+
+ '<p class="suave pequeno">O treino e o plano de estudos liberam assim que a prova inicial terminar.</p></section>');}
 function embaralhar(arr){const a=arr.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;}
 function escolherQuestoes(pool,n){const ultima={};estado.respostas.forEach(r=>{ultima[r.qid]=Math.max(ultima[r.qid]||0,r.ts);});
  return embaralhar(pool).sort((a,b)=>(ultima[a.id]||0)-(ultima[b.id]||0)).slice(0,n);}
@@ -147,14 +230,16 @@ function telaInicio(){const ef=eficaciasDisciplinas(),idx=indiceProntidao(ef);
  '<div class="numero"><b>'+estado.simulados.length+'</b><span>simulados feitos</span></div>'+
  '<div class="numero"><b>'+vencidas+'</b><span>revisões para hoje</span></div></div>'+
  (top?'<p style="margin-top:14px">🧭 Maior ganho agora: <b>'+esc(top.assunto)+'</b> ('+esc(top.disciplina)+'), eficácia atual de '+pct(top.eficacia)+'.</p>':"")+
- '<button class="btn" onclick="treinarAssunto(\''+esc(top?top.disciplina:"")+'\',\''+esc(top?top.assunto:"")+'\')">▶ Treino de hoje</button>'+
+ (precisaProvaInicial()?'<button class="btn" onclick="telaProvaInicial()">📸 Fazer a prova inicial</button>'
+ :'<button class="btn" onclick="treinarAssunto(\''+esc(top?top.disciplina:"")+'\',\''+esc(top?top.assunto:"")+'\')">▶ Treino de hoje</button>')+
  '<div class="linha-botoes"><button class="btn2" onclick="ir(\'simulado\')">Simulado</button><button class="btn2" onclick="ir(\'erros\')">Revisar erros</button></div>'+
  '<button class="btn2" onclick="telaLaudo(null)">Ver meu laudo</button></section>'+
+ (precisaProvaInicial()?'<section class="card"><h2>Sua transformação começa aqui 🌱</h2><p class="suave" style="line-height:1.6">Antes de treinar, faça a <b>prova inicial</b>: ela registra sua linha de base para, depois dos estudos, cada avanço ficar evidente. Sem medo da nota de hoje — ela é só o ponto de partida.</p><button class="btn" onclick="telaProvaInicial()">Fazer a prova inicial</button></section>':htmlResumoEvolucao())+
  '<section class="card"><h2>Eficácia por disciplina</h2>'+DISCIPLINAS.map(d=>barra(d.nome,ef[d.nome],"vale "+d.peso+" questões")).join("")+'</section>');}
-function telaTreino(){const ef=eficaciasDisciplinas();
+function telaTreino(){if(precisaProvaInicial()){telaProvaInicial();return;}const ef=eficaciasDisciplinas();
  mostrar('<section class="card"><h2>Treinar por disciplina</h2><p class="suave">Sessões de 10 questões, com correção e explicação na hora. Marque também sua confiança: sei, acho ou chutei.</p>'+
  DISCIPLINAS.map(d=>'<button class="disc" onclick="iniciarTreino(\''+esc(d.nome)+'\')"><span><b>'+esc(d.nome)+'</b><br><span class="suave pequeno">vale '+d.peso+' questões na prova</span></span><b>'+pct(ef[d.nome])+'</b></button>').join("")+'</section>');}
-function iniciarTreino(disciplina,assunto){const pool=QUESTOES.filter(q=>q.d===disciplina&&(!assunto||q.a===assunto));
+function iniciarTreino(disciplina,assunto){if(precisaProvaInicial()){telaProvaInicial();return;}const pool=QUESTOES.filter(q=>q.d===disciplina&&(!assunto||q.a===assunto));
  sessao={tipo:"treino",titulo:assunto?assunto+" · "+disciplina:disciplina,questoes:escolherQuestoes(pool,Math.min(10,pool.length)),i:0,sel:null,conf:null,conferida:false,acertos:0,inicio:Date.now()};
  telaQuestaoSessao();}
 function treinarAssunto(disciplina,assunto){if(disciplina)iniciarTreino(disciplina,assunto);else ir("treino");}
@@ -187,8 +272,16 @@ function conferirSessao(){const q=sessao.questoes[sessao.i];
  btn.textContent=sessao.i+1<sessao.questoes.length?"Próxima questão →":"Ver resultado";
  btn.onclick=()=>{sessao.i++;if(sessao.i<sessao.questoes.length)telaQuestaoSessao();else fimSessao();};}
 function fimSessao(){const total=sessao.questoes.length;
+ let evolucaoHtml="";
+ if(sessao.tipo==="treino"){const anterior=ultimaEvolucao();
+  const retrato=registrarEvolucao("treino","Treino · "+sessao.titulo);
+  const delta=anterior?retrato.indice-anterior.indice:0;
+  evolucaoHtml='<p style="margin-top:12px">Índice de prontidão agora: <b>'+retrato.indice+'/100</b>'+
+   (anterior?' ('+textoDelta(delta)+' desde a última avaliação)':'')+'</p>'+
+   htmlMensagemEvolucao(delta,!anterior,retrato.ts)+
+   '<button class="btn2" onclick="telaEvolucao()">Ver minha evolução</button>';}
  mostrar('<section class="card" style="text-align:center"><h2>'+(sessao.tipo==="revisao"?"Revisão concluída! 🔁":"Treino concluído! 🎉")+'</h2>'+
- '<div class="indice">'+sessao.acertos+'/'+total+'</div><p class="suave">questões certas nesta sessão. Cada questão conta na sua prontidão!</p>'+
+ '<div class="indice">'+sessao.acertos+'/'+total+'</div><p class="suave">questões certas nesta sessão. Cada questão conta na sua prontidão!</p>'+evolucaoHtml+
  '<button class="btn" onclick="ir(\'inicio\')">Voltar ao início</button>'+
  '<button class="btn2" onclick="ir(\'estudar\')">O que estudar agora</button></section>');}
 function telaSimulado(){mostrar('<section class="card"><h2>Simulado no formato da prova 📝</h2>'+
@@ -197,7 +290,7 @@ function telaSimulado(){mostrar('<section class="card"><h2>Simulado no formato d
  '<button class="btn2" onclick="iniciarSimulado(\'completo\')">Simulado completo</button>'+
  '<button class="btn2" onclick="iniciarSimulado(\'rapido\')">Simulado rápido · 20 questões · 1 hora</button>'+
  (estado.simulados.length?'<h3>Histórico</h3>'+estado.simulados.slice().reverse().map(s=>'<p class="suave">'+new Date(s.ts).toLocaleDateString("pt-BR")+' · '+esc(s.tipo)+' · <b>'+s.nota+'/'+s.total+'</b> · índice '+s.indice+'/100</p>').join(""):'<p class="suave">Nenhum simulado ainda. Comece pelo diagnóstico para descobrir seu ponto de partida!</p>')+'</section>');}
-function iniciarSimulado(tipo){const dist=tipo==="rapido"?{"Língua Portuguesa":7,"Matemática":7,"Biologia":2,"Física":2,"Química":2}
+function iniciarSimulado(tipo){if(precisaProvaInicial()&&tipo!=="diagnostico"){telaProvaInicial();return;}const dist=tipo==="rapido"?{"Língua Portuguesa":7,"Matemática":7,"Biologia":2,"Física":2,"Química":2}
  :{"Língua Portuguesa":35,"Matemática":35,"Biologia":10,"Física":10,"Química":10};
  let questoes=[];for(const d of DISCIPLINAS)questoes=questoes.concat(escolherQuestoes(QUESTOES.filter(q=>q.d===d.nome),dist[d.nome]));
  sim={tipo:tipo,questoes:questoes,i:0,respostas:questoes.map(()=>({alt:null,conf:null,tempo:0})),
@@ -239,7 +332,9 @@ function finalizarSimulado(){guardarTempoQuestao();pararCronometro();
  const registro={tipo:sim.tipo,ts:Date.now(),nota:nota,total:sim.questoes.length,indice:idx,
   tempoSeg:Math.round((Date.now()-sim.inicio)/1000),
   respostas:sim.questoes.map((q,i)=>({qid:q.id,alt:sim.respostas[i].alt,conf:sim.respostas[i].conf||"acho",tempo:Math.round(sim.respostas[i].tempo),correta:sim.respostas[i].alt===q.g}))};
- estado.simulados.push(registro);salvar();if(typeof registrarEvento==="function")registrarEvento("simulado_concluido",{tipo:registro.tipo,nota:registro.nota,total:registro.total,indice:registro.indice});sim=null;telaLaudo(registro);}
+ estado.simulados.push(registro);salvar();
+ const rotulosSim={diagnostico:estado.linhaBase?"Simulado diagnóstico":"Linha de base · prova inicial",completo:"Simulado completo",rapido:"Simulado rápido"};
+ registrarEvolucao(sim.tipo,rotulosSim[sim.tipo]||"Simulado");if(typeof registrarEvento==="function")registrarEvento("simulado_concluido",{tipo:registro.tipo,nota:registro.nota,total:registro.total,indice:registro.indice});sim=null;telaLaudo(registro);}
 function leituraMaiorGanho(){const top=assuntos().find(a=>!a.dominado);
  if(!top)return"Você dominou todos os assuntos mapeados. Mantenha o ritmo com simulados completos! 🏆";
  const atual=top.eficacia==null?0:top.eficacia;
@@ -259,12 +354,18 @@ function telaLaudo(simulado){telaAtual="inicio";const ef=eficaciasDisciplinas(),
  '<div class="numero"><b>'+formatarTempo(simulado.tempoSeg)+'</b><span>tempo total</span></div></div>'
  :'<div class="indice">'+idx+'<span style="font-size:22px;color:var(--suave)">/100</span></div><p class="suave">Índice de prontidão estimado a partir de todas as suas respostas. Tempo médio por questão: '+tempoMedio+'s.</p>')+
  '<p style="line-height:1.55">💡 '+leituraMaiorGanho()+'</p>'+
+ (function(){const ultima=ultimaEvolucao();if(!ultima||!estado.linhaBase)return "";
+  const anterior=estado.evolucao.length>1?estado.evolucao[estado.evolucao.length-2]:null;
+  const delta=anterior?ultima.indice-anterior.indice:0;
+  return '<p style="margin-top:12px">📈 Evolução: de <b>'+estado.linhaBase.indice+'/100</b> no ponto de partida para <b>'+ultima.indice+'/100</b> agora ('+textoDelta(ultima.indice-estado.linhaBase.indice)+').</p>'+
+  htmlMensagemEvolucao(delta,!anterior,ultima.ts)+
+  '<button class="btn2" onclick="telaEvolucao()">Ver minha evolução completa</button>';})()+
  '<h3>Eficácia por disciplina</h3>'+DISCIPLINAS.map(d=>barra(d.nome,ef[d.nome],"vale "+d.peso)).join("")+
  '<h3>Assuntos que mais pedem atenção</h3>'+(listaAssuntos.length?listaAssuntos.map(a=>barra(a.assunto+" · "+a.disciplina,a.eficacia,a.dominado?"dominado ✅":"")).join(""):'<p class="suave">Faça um treino ou simulado para o laudo ganhar vida.</p>')+
  '<h3>Acertos por confiança</h3><p class="suave">😎 Sei: '+porConf.sei[0]+'/'+porConf.sei[1]+' · 🤔 Acho: '+porConf.acho[0]+'/'+porConf.acho[1]+' · 🎲 Chutei: '+porConf.chutei[0]+'/'+porConf.chutei[1]+'</p>'+
  '<button class="btn" onclick="ir(\'estudar\')">Ver o que estudar agora</button>'+
  '<button class="btn2" onclick="ir(\'inicio\')">Voltar ao início</button></section>');}
-function telaEstudar(){const fila=assuntos().filter(a=>!a.dominado).slice(0,8);
+function telaEstudar(){if(precisaProvaInicial()){telaProvaInicial();return;}const fila=assuntos().filter(a=>!a.dominado).slice(0,8);
  const dominados=assuntos().filter(a=>a.dominado);
  mostrar('<section class="card"><h2>O que estudar agora 🧭</h2><p class="suave">Fila ordenada pelo ganho esperado: assuntos que mais caem na prova e onde sua eficácia ainda está baixa vêm primeiro.</p>'+
  fila.map((a,i)=>'<div style="border-top:1px solid var(--borda);padding:10px 0"><b>'+(i+1)+'. '+esc(a.assunto)+'</b> <span class="suave">· '+esc(a.disciplina)+'</span>'+
@@ -283,7 +384,7 @@ function planoSemanaHtml(){const top=assuntos().filter(a=>!a.dominado).slice(0,2
 function marcarPlano(i,feito){const chave=chaveSemana();
  if(!estado.plano[chave])estado.plano[chave]=[];
  estado.plano[chave][i]=feito;registrarDia();salvar();}
-function telaErros(){const agora=Date.now();
+function telaErros(){if(precisaProvaInicial()){telaProvaInicial();return;}const agora=Date.now();
  const itens=Object.entries(estado.revisoes).map(([qid,r])=>({q:$q[qid],r:r})).filter(x=>x.q)
   .sort((x,y)=>x.r.proxima-y.r.proxima);
  const vencidas=itens.filter(x=>x.r.proxima<=agora);
@@ -324,7 +425,8 @@ function exportarProgresso(){const blob=new Blob([JSON.stringify(estado,null,2)]
  a.download="progresso-rumo-a-matias.json";a.click();URL.revokeObjectURL(a.href);}
 function importarProgresso(){try{const e=JSON.parse(document.getElementById("importar").value);
  if(!e||!Array.isArray(e.respostas))throw new Error("formato");
- estado=Object.assign(estadoVazio(),e);salvar();alert("Progresso importado com sucesso! 🎉");ir("inicio");
+ estado=Object.assign(estadoVazio(),e);if(!Array.isArray(estado.evolucao))estado.evolucao=[];
+  garantirPontoDePartida();salvar();alert("Progresso importado com sucesso! 🎉");ir("inicio");
  }catch(_){alert("Não consegui importar: confira se colou o JSON completo exportado pelo app.");}}
 /* =====================================================================
    SINCRONIZAÇÃO E ACESSO DE ADMINISTRADOR (Supabase via fetch, sem libs)
@@ -421,7 +523,13 @@ function mesclarProgresso(local, nuvem){
       (feitos || []).forEach((v, i) => { plano[semana][i] = !!(plano[semana][i] || v); });
     }
   }
+  const evolucao = new Map();
+  for(const r of [].concat(b.evolucao || [], a.evolucao || []))
+    evolucao.set([r.ts, r.tipo, r.indice, r.respostas].join("|"), r);
+  const bases = [a.linhaBase, b.linhaBase].filter(Boolean).sort((x, y) => x.ts - y.ts);
   return {
+    linhaBase: bases.length ? bases[0] : null,
+    evolucao: Array.from(evolucao.values()).sort((x, y) => x.ts - y.ts),
     respostas: Array.from(respostas.values()).sort((x, y) => x.ts - y.ts),
     simulados: Array.from(simulados.values()).sort((x, y) => x.ts - y.ts),
     revisoes: revisoes,
@@ -446,6 +554,7 @@ async function sincronizar(){
     const linhas = await api("/rest/v1/progresso?aluna_id=eq." + uid + "&select=dados");
     const daNuvem = linhas && linhas[0] ? linhas[0].dados : null;
     estado = mesclarProgresso(estado, daNuvem);
+    garantirPontoDePartida();
     localStorage.setItem(CHAVE, JSON.stringify(estado));
     await api("/rest/v1/progresso", {
       method: "POST",
@@ -736,6 +845,7 @@ try{
 
 function zerarDados(){if(confirm("Zerar TODOS os dados de estudo neste aparelho? Essa ação não tem volta.")){
  estado=estadoVazio();salvar();alert("Dados zerados. Um novo começo! 🌱");ir("inicio");}}
+try{garantirPontoDePartida();}catch(_){}
 ir("inicio");
 </script>
 <script>
