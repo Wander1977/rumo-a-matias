@@ -1251,6 +1251,8 @@ const SUPABASE_URL = "https://wxcpxjisvuiugmhcoafq.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_VPelQO_9rBsxTc-7fwMJfw_rDbOCYGZ";
 const CHAVE_SESSAO = "rumoMatiasSessao";
 const CHAVE_PENDENTE = "rumoMatiasSyncPendente";
+const CHAVE_DONO = "rumoMatiasDonoProgresso"; // uid dono do estado local atual (CHAVE)
+const PREFIXO_GAVETA = "rumoMatiasV1:";      // estado guardado de outra conta neste aparelho
 let sessaoConta = null;        // {access_token, refresh_token, expires_at, user:{id,email}}
 let renovacaoEmCurso = null;
 let renovacaoRecusada = false; // true só quando o servidor recusa o refresh (sessão morta); falha de rede não desloga
@@ -1491,7 +1493,39 @@ function mesclarProgresso(local, nuvem){
   return {versao: 2, planoAtivoId: ativo.id, planos: planos};
 }
 
-/* ---------- Sincronização (só para a conta da aluna) ---------- */
+/* ---------- Sincronização do PRÓPRIO progresso (qualquer papel) ----------
+   Cada conta logada sincroniza o próprio progresso: aluna, responsável e
+   admin. A RLS da base já limita cada conta à própria linha. A tela
+   Acompanhar continua listando só alunas.
+   Proteção contra troca de conta no mesmo aparelho: o estado local tem
+   dono registrado. Ao entrar com outra conta, o estado da anterior fica
+   guardado na gaveta dela (sem apagar) e o da conta atual é carregado da
+   gaveta dela (ou começa vazio e mescla com a nuvem) — nunca mistura.
+   Estado antigo sem dono registrado (versões anteriores) é adotado pela
+   primeira conta que entrar, para o progresso já feito subir como está. */
+function prepararProgressoParaConta(uid){
+  if(!uid) return false;
+  let dono = null;
+  try{ dono = localStorage.getItem(CHAVE_DONO); }catch(_){}
+  if(dono === uid) return true;
+  if(!dono){
+    try{ localStorage.setItem(CHAVE_DONO, uid); }catch(_){}
+    return true;
+  }
+  try{
+    const pl = planoAtivo(); if(pl) pl.progresso = estado;
+    localStorage.setItem(PREFIXO_GAVETA + dono, JSON.stringify(raiz));
+    const guardado = localStorage.getItem(PREFIXO_GAVETA + uid);
+    raiz = guardado ? migrarEstado(JSON.parse(guardado)) : estadoVazio();
+  }catch(_){ raiz = estadoVazio(); }
+  estado = planoAtivo().progresso;
+  try{
+    localStorage.setItem(CHAVE, JSON.stringify(raiz));
+    localStorage.setItem(CHAVE_DONO, uid);
+    localStorage.removeItem(CHAVE_PENDENTE);
+  }catch(_){}
+  return true;
+}
 function agendarSync(){
   if(!supabaseConfigurado() || !sessaoConta) return;
   localStorage.setItem(CHAVE_PENDENTE, "1");
@@ -1500,7 +1534,8 @@ function agendarSync(){
 }
 async function sincronizar(){
   if(!supabaseConfigurado() || !sessaoConta || sincronizando) return;
-  if(meuPerfil && meuPerfil.papel !== "aluna") return; // responsável/admin não sobem progresso
+  if(!sessaoConta.user || !sessaoConta.user.id) return;
+  prepararProgressoParaConta(sessaoConta.user.id);
   sincronizando = true;
   try{
     const uid = sessaoConta.user.id;
@@ -1518,6 +1553,7 @@ async function sincronizar(){
     localStorage.removeItem(CHAVE_PENDENTE);
     ultimoSyncMsg = "Progresso sincronizado às " + new Date().toLocaleTimeString("pt-BR") + " ✅";
   }catch(e){
+    try{ localStorage.setItem(CHAVE_PENDENTE, "1"); }catch(_){}
     console.error("Falha ao sincronizar progresso:", e);
     ultimoSyncMsg = (e && e.sessaoExpirada)
       ? "Sua sessão expirou. Entre de novo para sincronizar; seu progresso está salvo neste aparelho."
@@ -1531,7 +1567,7 @@ async function sincronizar(){
 }
 async function registrarEvento(tipo, dados){
   if(!supabaseConfigurado() || !sessaoConta) return;
-  if(meuPerfil && meuPerfil.papel !== "aluna") return;
+  if(!sessaoConta.user || !sessaoConta.user.id) return;
   try{
     await api("/rest/v1/eventos_estudo", {
       method: "POST", headers: {"Prefer": "return=minimal"},
@@ -1588,6 +1624,7 @@ async function salvarNovaSenha(){
     if(usuario && usuario.id) sessaoConta.user = usuario;
     emRecuperacaoSenha = false; mensagemEntrada = "";
     salvarSessao();
+    if(sessaoConta.user && sessaoConta.user.id) prepararProgressoParaConta(sessaoConta.user.id);
     await carregarMeuPerfil().catch(function(){});
     await sincronizar();
     alert("Senha nova salva! Que bom te ver de volta. 🎉");
@@ -1613,6 +1650,7 @@ async function entrar(){
     });
     sessaoConta = {access_token: d.access_token, refresh_token: d.refresh_token, expires_at: d.expires_at || (d.expires_in ? Math.floor(Date.now()/1000) + d.expires_in : null), user: d.user};
     salvarSessao();
+    if(sessaoConta.user && sessaoConta.user.id) prepararProgressoParaConta(sessaoConta.user.id);
     await carregarMeuPerfil();
     await sincronizar();
     registrarEvento("login", {});
@@ -1637,6 +1675,7 @@ async function cadastrar(){
     if(d && d.access_token){
       sessaoConta = {access_token: d.access_token, refresh_token: d.refresh_token, expires_at: d.expires_at || (d.expires_in ? Math.floor(Date.now()/1000) + d.expires_in : null), user: d.user};
       salvarSessao();
+      if(sessaoConta.user && sessaoConta.user.id) prepararProgressoParaConta(sessaoConta.user.id);
       await carregarMeuPerfil();
       await sincronizar();
       mensagemEntrada = "";
@@ -1970,6 +2009,8 @@ function telaResponsavel(){
 /* ---------- Partida: restaura sessão e sincroniza pendências ---------- */
 try{
   carregarSessao();
+  if(sessaoConta && sessaoConta.user && sessaoConta.user.id && !emRecuperacaoSenha)
+    prepararProgressoParaConta(sessaoConta.user.id);
   // Link de e-mail (confirmação de conta ou recuperação de senha) chega com tokens no endereço.
   try{
     const params = new URLSearchParams(String(location.hash || "").replace(/^#/, ""));
@@ -1993,6 +2034,7 @@ try{
           const usuario = await api("/auth/v1/user");
           if(usuario && usuario.id){ sessaoConta.user = usuario; salvarSessao(); }
         }
+        if(sessaoConta.user && sessaoConta.user.id) prepararProgressoParaConta(sessaoConta.user.id);
         await carregarMeuPerfil();
       }catch(e){
         if(e && e.sessaoExpirada){ sessaoExpirouDeVerdade(); return; }
