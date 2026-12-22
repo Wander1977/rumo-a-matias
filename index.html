@@ -85,6 +85,12 @@ label.rotulo-campo{display:block;margin-top:12px;font-weight:700;font-size:14px}
 input[type=file].campo{width:100%;border:1px dashed var(--azul2);border-radius:12px;padding:12px;font:inherit;margin-top:8px;background:#f4f8ff;color:var(--texto)}
 .status-meta{display:inline-block;border-radius:99px;padding:3px 10px;font-size:12px;font-weight:700;background:#fffbeb;color:#92400e;border:1px solid #fde68a}
 .status-meta.pronta{background:#f0fdf4;color:var(--verde);border-color:#bbf7d0}
+.plano-card{display:block;width:100%;text-align:left;background:var(--card);border:1px solid var(--borda);border-radius:16px;padding:16px;margin-bottom:14px;box-shadow:0 2px 8px rgba(23,35,59,.06);color:var(--texto);font-weight:500}
+.plano-card .plano-nome{font-size:18px;font-weight:800;display:block}
+.plano-card .plano-linha{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:8px}
+.plano-card .plano-indice{font-size:26px;font-weight:800;color:var(--azul);white-space:nowrap}
+.plano-card .plano-indice span{font-size:13px;color:var(--suave);font-weight:700}
+.plano-card .plano-seta{color:var(--azul);font-weight:800;font-size:14px;margin-top:10px;display:block}
 </style>
 </head>
 <body>
@@ -353,7 +359,7 @@ function htmlDetalhesMeta(pl){const m=pl.meta;if(!m)return "";
  if(m.arquivos.length)partes.push("<b>Arquivos:</b> "+
   m.arquivos.map(a=>esc(a.nome)+(a.caminho?" ✅ enviado":" ⏳ ainda não enviado")).join(", "));
  return partes.length?'<p class="suave" style="line-height:1.7">'+partes.join("<br>")+'</p>':"";}
-function htmlMetaEmPreparacao(){const pl=planoAtivo();const m=pl.meta||{};
+function htmlMetaEmPreparacao(pl){pl=pl||planoAtivo();const m=pl.meta||{};
  const logado=typeof sessaoConta!=="undefined"&&!!sessaoConta;
  let texto="",acao="";
  if(m.status==="aguardando-edital"){
@@ -388,32 +394,47 @@ function registrarResposta(q,alt,conf,tempo,modo){const r={qid:q.id,alt:alt,conf
   if(!atual)estado.revisoes[q.id]={etapa:0,proxima:proxima};
   else atual.proxima=Math.min(atual.proxima,proxima);}
  salvar();return r;}
-function mostrar(html){document.getElementById("app").innerHTML=html;window.scrollTo(0,0);
+/* Portão de login: sem sessão salva, nenhuma tela de estudo abre.
+   Sessão salva no aparelho entra direto, inclusive offline. */
+let mensagemEntrada="", emRecuperacaoSenha=false;
+function estaLogado(){try{return !!(typeof sessaoConta!=="undefined"&&sessaoConta&&sessaoConta.access_token&&sessaoConta.user);}catch(_){return false;}}
+function mostrar(html){
+ if(!estaLogado()&&html.indexOf('id="telaEntrada"')===-1){telaEntrada();return;}
+ document.getElementById("app").innerHTML=html;window.scrollTo(0,0);
+ const menu=document.getElementById("menu");
+ if(menu)menu.style.display=(estaLogado()&&!emRecuperacaoSenha)?"":"none";
  document.querySelectorAll("#menu button").forEach(b=>b.classList.toggle("ativo",b.dataset.tela===telaAtual));}
-function ir(tela){telaAtual=tela;pararCronometro();
+function ir(tela){
+ if(emRecuperacaoSenha){telaNovaSenha();return;}
+ if(!estaLogado()){pararCronometro();telaEntrada();return;}
+ telaAtual=tela;pararCronometro();
  ({inicio:telaInicio,treino:telaTreino,simulado:telaSimulado,estudar:telaEstudar,erros:telaErros,responsavel:telaResponsavel}[tela]||telaInicio)();}
 document.querySelectorAll("#menu button").forEach(b=>b.addEventListener("click",()=>ir(b.dataset.tela)));
-function telaInicio(){if(planoAtivoEmPreparacao()){
-  mostrar(htmlCartaoPlanoAtual()+'<section class="card boasvindas"><img src="avatar.png" alt="Bonequinha da Jamilly, de uniforme azul e mochila, segurando um livro"><div><h2>Oi, Jamilly! 👋</h2><p class="suave">Sua nova meta já está a caminho. Um passo de cada vez, você consegue!</p></div></section>'+
-  htmlMetaEmPreparacao());return;}
- const ef=eficaciasDisciplinas(),idx=indiceAtual(ef);
- const parcial=disciplinasAtivas().some(d=>ef[d.nome]==null);
- const vencidas=Object.values(estado.revisoes).filter(r=>r.proxima<=Date.now()).length;
- const top=assuntos()[0];
- mostrar(htmlCartaoPlanoAtual()+'<section class="card boasvindas"><img src="avatar.png" alt="Bonequinha da Jamilly, de uniforme azul e mochila, segurando um livro"><div><h2>Oi, Jamilly! 👋</h2><p class="suave">Que bom te ver por aqui. Vamos treinar um pouquinho hoje e subir esse índice juntas?</p></div></section>'+
- '<section class="card"><h2>Seu índice de prontidão</h2><div class="indice">'+idx+'<span style="font-size:22px;color:var(--suave)">/100</span></div>'+
- '<p class="suave">Estimativa de acertos na prova real'+(parcial?" (parcial: ainda faltam disciplinas sem treino)":"")+'. Não é garantia, é um termômetro do seu progresso. 📈</p>'+
- '<div class="grade"><div class="numero"><b>'+estado.respostas.length+'</b><span>questões respondidas</span></div>'+
- '<div class="numero"><b>'+sequenciaDias()+'</b><span>dias seguidos 🔥</span></div>'+
- '<div class="numero"><b>'+estado.simulados.length+'</b><span>simulados feitos</span></div>'+
- '<div class="numero"><b>'+vencidas+'</b><span>revisões para hoje</span></div></div>'+
- (top?'<p style="margin-top:14px">🧭 Maior ganho agora: <b>'+esc(top.assunto)+'</b> ('+esc(top.disciplina)+'), eficácia atual de '+pct(top.eficacia)+'.</p>':"")+
- (precisaProvaInicial()?'<button class="btn" onclick="telaProvaInicial()">📸 Fazer a prova inicial</button>'
- :'<button class="btn" onclick="treinarAssunto(\''+esc(top?top.disciplina:"")+'\',\''+esc(top?top.assunto:"")+'\')">▶ Treino de hoje</button>')+
- '<div class="linha-botoes"><button class="btn2" onclick="ir(\'simulado\')">Simulado</button><button class="btn2" onclick="ir(\'erros\')">Revisar erros</button></div>'+
- '<button class="btn2" onclick="telaLaudo(null)">Ver meu laudo</button></section>'+
- (precisaProvaInicial()?'<section class="card"><h2>Sua transformação começa aqui 🌱</h2><p class="suave" style="line-height:1.6">Antes de treinar, faça a <b>prova inicial</b>: ela registra sua linha de base para, depois dos estudos, cada avanço ficar evidente. Sem medo da nota de hoje — ela é só o ponto de partida.</p><button class="btn" onclick="telaProvaInicial()">Fazer a prova inicial</button></section>':htmlResumoEvolucao())+
- '<section class="card"><h2>Eficácia por disciplina</h2>'+disciplinasAtivas().map(d=>barra(d.nome,ef[d.nome],"vale "+d.peso+" questões")).join("")+'</section>');}
+function htmlSaudacao(){
+ const logado=typeof sessaoConta!=="undefined"&&!!sessaoConta;
+ const nomeCompleto=(logado&&typeof meuPerfil!=="undefined"&&meuPerfil&&meuPerfil.nome)
+  ?String(meuPerfil.nome).trim():"";
+ const primeiroNome=nomeCompleto?nomeCompleto.split(/\s+/)[0]:"";
+ const ehJamilly=primeiroNome.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"")==="jamilly";
+ if(ehJamilly)
+  return '<section class="card boasvindas"><img src="avatar.png" alt="Bonequinha da Jamilly, de uniforme azul e mochila, segurando um livro"><div><h2>Oi, Jamilly! 👋</h2><p class="suave">Que bom te ver por aqui. Vamos treinar um pouquinho hoje e subir esse índice juntas?</p></div></section>';
+ if(logado&&primeiroNome)
+  return '<section class="card boasvindas"><div><h2>Oi, '+esc(primeiroNome)+'! 👋</h2><p class="suave">Que bom te ver por aqui. Vamos treinar um pouquinho hoje e subir esse índice?</p></div></section>';
+ if(logado)
+  return '<section class="card boasvindas"><div><h2>Olá! 👋</h2><p class="suave">Que bom te ver por aqui. Vamos treinar um pouquinho hoje e subir esse índice?</p></div></section>';
+ return '<section class="card boasvindas"><div><h2>Olá! 👋</h2><p class="suave">Que bom te ver por aqui. Entre na sua conta para continuar.</p></div></section>';}
+function telaInicio(){
+ const ativos=raiz.planos.filter(p=>!p.arquivado);
+ const totalQuestoes=ativos.reduce((t,p)=>t+((p.progresso&&p.progresso.respostas)||[]).length,0);
+ mostrar(htmlSaudacao()+
+ '<section class="card"><h2>Resumo geral 🌱</h2><div class="grade">'+
+ '<div class="numero"><b>'+ativos.length+'</b><span>'+(ativos.length===1?"plano de estudos":"planos de estudos")+'</span></div>'+
+ '<div class="numero"><b>'+totalQuestoes+'</b><span>questões respondidas</span></div>'+
+ '<div class="numero"><b>'+sequenciaGeral()+'</b><span>dias seguidos 🔥</span></div></div>'+
+ '<p class="suave" style="margin:12px 0 0">Toque em um plano para ver todas as informações dele.</p></section>'+
+ '<h2 style="margin:4px 2px 12px;font-size:19px">Meus planos de estudos 📚</h2>'+
+ ativos.map(htmlCardPlano).join("")+
+ '<button class="btn2" onclick="telaPlanos()">Meus planos ('+ativos.length+') · trocar, criar nova meta ou gerenciar</button>');}
 function telaTreino(){if(planoAtivoEmPreparacao()){telaMetaEmPreparacao();return;}
  if(precisaProvaInicial()){telaProvaInicial();return;}const ef=eficaciasDisciplinas();
  mostrar('<section class="card"><h2>Treinar por disciplina</h2><p class="suave">Sessões de 10 questões, com correção e explicação na hora. Marque também sua confiança: sei, acho ou chutei.</p>'+
@@ -668,14 +689,98 @@ function metricasPlano(pl){const prog=pl.progresso,discs=disciplinasDoPlano(pl);
   ultima?ultima.ts||0:0);
  return{ef:ef,indice:idx,base:base,ultima:ultima,
   delta:base?(ultima?ultima.indice:idx)-base.indice:null,ultimaAtividade:ultimaAtividade};}
-function htmlCartaoPlanoAtual(){const pl=planoAtivo();if(!pl)return "";
- return '<section class="card"><h2>Meu plano de estudos 📚</h2>'+
- '<p style="margin:4px 0"><b>'+esc(pl.nome)+'</b>'+(pl.objetivo?' <span class="suave">· '+esc(pl.objetivo)+'</span>':"")+'</p>'+
- '<p class="suave pequeno">'+esc(pl.disciplinas.length?pl.disciplinas.join(", "):
-  ((pl.meta&&pl.meta.disciplinasInformadas.length)?pl.meta.disciplinasInformadas.map(d=>d.nome).join(", "):"disciplinas a definir pelo edital"))+
- (pl.dataProva?' · prova em '+esc(new Date(pl.dataProva+"T12:00:00").toLocaleDateString("pt-BR")):"")+'</p>'+
- (pl.meta&&pl.meta.status?'<p style="margin:6px 0">'+rotuloStatusMeta(pl)+'</p>':"")+
- '<button class="btn2" onclick="telaPlanos()">Meus planos ('+raiz.planos.filter(p=>!p.arquivado).length+') · trocar ou criar</button></section>';}
+function dataProvaTxt(pl){const d=pl.dataProva||(pl.meta&&pl.meta.dataProva)||"";
+ return d?new Date(d+"T12:00:00").toLocaleDateString("pt-BR"):"";}
+function sequenciaGeral(){const dias=new Set();
+ raiz.planos.filter(p=>!p.arquivado).forEach(p=>((p.progresso&&p.progresso.dias)||[]).forEach(d=>dias.add(d)));
+ let d=new Date();if(!dias.has(d.toISOString().slice(0,10)))d.setDate(d.getDate()-1);
+ let n=0;while(dias.has(d.toISOString().slice(0,10))){n++;d.setDate(d.getDate()-1);}return n;}
+function statusPlanoHtml(pl){
+ if(pl.meta&&pl.meta.status)return rotuloStatusMeta(pl);
+ return '<span class="status-meta pronta">✅ Pronto para estudar</span>';}
+function htmlCardPlano(pl){const m=metricasPlano(pl);const ativo=pl.id===raiz.planoAtivoId;
+ const prep=metaEmPreparacao(pl);
+ const semInicial=!prep&&!(pl.progresso.respostas||[]).length&&!pl.progresso.linhaBase;
+ const prova=dataProvaTxt(pl);
+ return '<button class="plano-card" onclick="telaDetalhePlano(\''+pl.id+'\')">'+
+ '<span class="plano-nome">'+esc(pl.nome)+(ativo?' <span class="chip">plano atual</span>':"")+'</span>'+
+ '<span class="plano-linha"><span>'+statusPlanoHtml(pl)+
+ (prova?'<br><span class="suave pequeno">prova em '+esc(prova)+'</span>':"")+'</span>'+
+ '<span class="plano-indice">'+(prep||semInicial?"—":m.indice)+'<span>/100</span></span></span>'+
+ (semInicial?'<span class="suave pequeno">prova inicial pendente 📸</span>':"")+
+ '<span class="plano-seta">Ver informações do plano ›</span></button>';}
+function estudarNestePlano(id){pararCronometro();sessao=null;sim=null;
+ if(!ativarPlano(id))return;garantirPontoDePartida();salvar();
+ if(planoAtivoEmPreparacao()){telaDetalhePlano(id);return;}
+ if(precisaProvaInicial()){telaProvaInicial();return;}
+ ir("treino");}
+function atalhoNestePlano(id,tela){pararCronometro();sessao=null;sim=null;
+ if(!ativarPlano(id))return;garantirPontoDePartida();salvar();
+ if(tela==="evolucao"){telaEvolucao();return;}
+ if(tela==="laudo"){telaLaudo(null);return;}
+ ir(tela);}
+function treinarAssuntoNestePlano(id,disciplina,assunto){
+ if(!ativarPlano(id))return;garantirPontoDePartida();salvar();
+ treinarAssunto(disciplina,assunto);}
+function telaDetalhePlano(id){const pl=raiz.planos.find(p=>p.id===id);
+ if(!pl){ir("inicio");return;}
+ telaAtual="inicio";pararCronometro();
+ const ativo=pl.id===raiz.planoAtivoId,prep=metaEmPreparacao(pl);
+ const prog=pl.progresso,m=metricasPlano(pl),discs=disciplinasDoPlano(pl);
+ const prova=dataProvaTxt(pl);
+ const semInicial=!prep&&!(prog.respostas||[]).length&&!prog.linhaBase;
+ const vencidas=Object.values(prog.revisoes||{}).filter(r=>r.proxima<=Date.now()).length;
+ const nomesDiscs=discs.length?discs.map(d=>esc(d.nome)+' <span class="suave">(vale '+d.peso+')</span>').join(", ")
+  :((pl.meta&&pl.meta.disciplinasInformadas.length)
+   ?pl.meta.disciplinasInformadas.map(d=>esc(d.nome)+(d.questoes?" ("+d.questoes+" questões)":"")).join(", ")
+   :"disciplinas a definir pelo edital");
+ let html='<section class="card"><h2>'+esc(pl.nome)+' 📚</h2>'+
+ (ativo?'<p style="margin:4px 0"><span class="chip">plano atual</span></p>':"")+
+ (pl.arquivado?'<p style="margin:4px 0"><span class="chip">arquivado</span></p>':"")+
+ (pl.objetivo?'<p style="margin:4px 0"><b>Objetivo:</b> '+esc(pl.objetivo)+'</p>':"")+
+ '<p style="margin:6px 0">'+statusPlanoHtml(pl)+'</p>'+
+ (prova?'<p style="margin:4px 0"><b>Data da prova:</b> '+esc(prova)+'</p>':"")+
+ '<p style="margin:4px 0;line-height:1.6"><b>Disciplinas:</b> '+nomesDiscs+'</p>'+
+ htmlDetalhesMeta(pl)+
+ '<div class="grade" style="margin-top:12px">'+
+ '<div class="numero"><b>'+(prep||semInicial?"—":m.indice)+'/100</b><span>índice de prontidão</span></div>'+
+ '<div class="numero"><b>'+(prog.respostas||[]).length+'</b><span>questões respondidas</span></div>'+
+ '<div class="numero"><b>'+(prog.simulados||[]).length+'</b><span>simulados feitos</span></div>'+
+ '<div class="numero"><b>'+sequenciaDe(prog)+'</b><span>dias seguidos 🔥</span></div>'+
+ '<div class="numero"><b>'+vencidas+'</b><span>revisões para hoje</span></div></div>';
+ if(prep){
+  html+='</section>'+htmlMetaEmPreparacao(pl);
+ }else if(semInicial){
+  html+='<h3>Sua transformação começa aqui 🌱</h3>'+
+  '<p class="suave" style="line-height:1.6">Antes de treinar neste plano, faça a <b>prova inicial</b>: ela registra sua linha de base para, depois dos estudos, cada avanço ficar evidente. Sem medo da nota de hoje — ela é só o ponto de partida.</p>'+
+  '<button class="btn" onclick="estudarNestePlano(\''+pl.id+'\')">📸 Fazer a prova inicial deste plano</button></section>';
+ }else{
+  const base=prog.linhaBase||((prog.evolucao||[])[0]||null);
+  const ultima=m.ultima,idxAgora=m.indice;
+  if(base){
+   const anterior=(prog.evolucao||[]).length>1?prog.evolucao[prog.evolucao.length-2]:null;
+   const deltaAnterior=ultima&&anterior?ultima.indice-anterior.indice:0;
+   html+='<h3>Minha evolução 📈</h3>'+
+   '<p class="suave">Transformação da eficácia: você partiu de <b>'+base.indice+'/100</b> ('+esc(String(base.rotulo||"ponto de partida").toLowerCase())+') e está em <b>'+idxAgora+'/100</b> — '+textoDelta(idxAgora-base.indice)+' desde o ponto de partida.</p>'+
+   htmlMensagemEvolucao(deltaAnterior,!anterior,ultima?ultima.ts:Date.now());
+  }
+  const top=assuntosDe(prog,discs,pl.banco).find(a=>!a.dominado);
+  html+='<h3>Eficácia por disciplina</h3>'+
+  discs.map(d=>barra(d.nome,m.ef[d.nome],"vale "+d.peso+" questões")).join("")+
+  '<h3>O que estudar agora 🧭</h3>'+
+  (top?'<p style="line-height:1.55">Maior ganho agora: <b>'+esc(top.assunto)+'</b> ('+esc(top.disciplina)+'), eficácia atual de '+pct(top.eficacia)+'.</p>'+
+   '<button class="btn2" onclick="treinarAssuntoNestePlano(\''+pl.id+'\',\''+esc(top.disciplina)+'\',\''+esc(top.assunto)+'\')">▶ Treinar este assunto</button>'
+   :'<p class="suave">Você dominou todos os assuntos mapeados. Mantenha o ritmo com simulados completos! 🏆</p>')+
+  '<button class="btn" onclick="estudarNestePlano(\''+pl.id+'\')">'+(ativo?"▶ Continuar estudando":"▶ Estudar neste plano")+'</button>'+
+  '<div class="linha-botoes"><button class="btn2" onclick="atalhoNestePlano(\''+pl.id+'\',\'simulado\')">Simulado</button>'+
+  '<button class="btn2" onclick="atalhoNestePlano(\''+pl.id+'\',\'estudar\')">Estudar</button></div>'+
+  '<div class="linha-botoes"><button class="btn2" onclick="atalhoNestePlano(\''+pl.id+'\',\'erros\')">Revisar erros</button>'+
+  '<button class="btn2" onclick="atalhoNestePlano(\''+pl.id+'\',\'evolucao\')">Minha evolução</button></div>'+
+  '<button class="btn2" onclick="atalhoNestePlano(\''+pl.id+'\',\'laudo\')">Ver meu laudo</button></section>';
+ }
+ html+='<section class="card"><button class="btn2" onclick="ir(\'inicio\')">Voltar ao início</button>'+
+ '<button class="btn2" onclick="telaPlanos()">Meus planos · trocar, criar nova meta ou gerenciar</button></section>';
+ mostrar(html);}
 function htmlItemPlano(pl){const m=metricasPlano(pl);const ativo=pl.id===raiz.planoAtivoId;
  const quando=m.ultimaAtividade?new Date(m.ultimaAtividade).toLocaleDateString("pt-BR"):"—";
  return '<div class="plano-item"><p style="margin:0"><b>'+esc(pl.nome)+'</b>'+
@@ -690,6 +795,7 @@ function htmlItemPlano(pl){const m=metricasPlano(pl);const ativo=pl.id===raiz.pl
   :'<p style="margin:6px 0">Índice de prontidão <b>'+m.indice+'/100</b>'+
    (m.delta==null?' · ainda sem prova inicial':' · evolução desde a linha de base: '+textoDelta(m.delta))+
    ' · última atividade: '+quando+'</p>')+
+ '<button class="btn2" onclick="telaDetalhePlano(\''+pl.id+'\')">Ver detalhes do plano</button>'+
  (pl.meta&&(pl.meta.status==="aguardando-edital"||pl.meta.status==="banco-em-preparacao")
   ?'<button class="btn2" onclick="telaEnviarEdital(\''+pl.id+'\')">📄 '+
    (pl.meta.status==="aguardando-edital"?"Enviar o edital":"Anexar edital ou prova anterior")+'</button>':"")+
@@ -1047,6 +1153,7 @@ const CHAVE_SESSAO = "rumoMatiasSessao";
 const CHAVE_PENDENTE = "rumoMatiasSyncPendente";
 let sessaoConta = null;        // {access_token, refresh_token, expires_at, user:{id,email}}
 let renovacaoEmCurso = null;
+let renovacaoRecusada = false; // true só quando o servidor recusa o refresh (sessão morta); falha de rede não desloga
 let meuPerfil = null;     // {id,nome,email,papel}
 let syncTimer = null, sincronizando = false, ultimoSyncMsg = "";
 
@@ -1083,20 +1190,29 @@ function sinalTokenExpirado(status, texto){
     && /(\"exp\" claim|exp claim|timestamp check failed|AccessDenied|Unauthorized|token.*expir|jwt.*expir|invalid.*token)/i.test(t);
 }
 function erroSessaoExpirada(){
-  const e = new Error("Sua sessão expirou. Entre de novo na aba Acompanhar e toque em Enviar o edital para reenviar.");
+  const e = new Error("Sua sessão expirou. Entre de novo e toque em Enviar o edital para reenviar.");
   e.sessaoExpirada = true;
   return e;
 }
 function mensagemErroEnvio(e){
   if(e && e.sessaoExpirada)
-    return "Sua sessão expirou: entre de novo na aba Acompanhar e depois toque em Meus planos → Enviar o edital para reenviar.";
+    return "Sua sessão expirou: entre de novo e depois toque em Meus planos → Enviar o edital para reenviar.";
   return "Confira sua internet e tente de novo em Meus planos → Enviar o edital.";
 }
 async function garantirSessaoValida(){
   if(!sessaoConta || !sessaoConta.access_token) return false;
   if(!sessaoPertoDeExpirar()) return true;
   if(!sessaoConta.refresh_token) return false;
-  return renovarSessao();
+  const ok = await renovarSessao();
+  if(ok) return true;
+  // Só é sessão expirada de verdade se o servidor recusou a renovação.
+  // Sem internet, a sessão salva continua valendo neste aparelho.
+  return !renovacaoRecusada;
+}
+function sessaoExpirouDeVerdade(){
+  sessaoConta = null; meuPerfil = null; salvarSessao();
+  mensagemEntrada = "Sua sessão expirou. Entre de novo para continuar — seu progresso continua salvo neste aparelho e sincroniza ao entrar. 🔐";
+  telaEntrada();
 }
 async function api(caminho, opcoes){
   opcoes = opcoes || {};
@@ -1121,7 +1237,8 @@ async function api(caminho, opcoes){
       return api(caminho, opcoes);
     }
     console.error("Sessão expirada e renovação falhou:", resp.status, texto);
-    throw erroSessaoExpirada();
+    if(renovacaoRecusada) throw erroSessaoExpirada();
+    throw new Error("Sem conexão para renovar a sessão agora.");
   }
   let dados = null; try{ dados = texto ? JSON.parse(texto) : null; }catch(_){}
   if(!resp.ok){
@@ -1141,7 +1258,8 @@ async function renovarSessao(){
       headers: {"apikey": SUPABASE_ANON_KEY, "Content-Type": "application/json"},
       body: JSON.stringify({refresh_token: sessaoConta.refresh_token})
     });
-    if(!resp.ok){ console.error("Renovação de sessão recusada:", resp.status); return false; }
+    if(!resp.ok){ renovacaoRecusada = true; console.error("Renovação de sessão recusada:", resp.status); return false; }
+    renovacaoRecusada = false;
     const d = await resp.json();
     sessaoConta.access_token = d.access_token;
     sessaoConta.refresh_token = d.refresh_token || sessaoConta.refresh_token;
@@ -1149,7 +1267,7 @@ async function renovarSessao(){
     if(d.user) sessaoConta.user = d.user;
     salvarSessao();
     return true;
-  }catch(e){ console.error("Falha ao renovar sessão:", e); return false; }
+  }catch(e){ renovacaoRecusada = false; console.error("Falha ao renovar sessão (rede?):", e); return false; }
   })();
   try{ return await renovacaoEmCurso; }
   finally{ renovacaoEmCurso = null; }
@@ -1292,8 +1410,9 @@ async function sincronizar(){
   }catch(e){
     console.error("Falha ao sincronizar progresso:", e);
     ultimoSyncMsg = (e && e.sessaoExpirada)
-      ? "Sua sessão expirou. Entre de novo na aba Acompanhar para sincronizar; seu progresso está salvo neste aparelho."
+      ? "Sua sessão expirou. Entre de novo para sincronizar; seu progresso está salvo neste aparelho."
       : "Sem sincronizar agora. Seu progresso está salvo neste aparelho e sobe quando houver internet.";
+    if(e && e.sessaoExpirada) sessaoExpirouDeVerdade();
   }finally{
     sincronizando = false;
     const el = document.getElementById("statusSync");
@@ -1315,6 +1434,60 @@ window.addEventListener("online", function(){
 });
 
 /* ---------- Conta: entrar, cadastrar, sair ---------- */
+function htmlFormularioConta(){
+  return '<label class="rotulo-campo">Nome (só no cadastro)</label><input class="campo" id="contaNome" autocomplete="name" placeholder="Seu nome">' +
+    '<label class="rotulo-campo">E-mail</label><input class="campo" id="contaEmail" type="email" autocomplete="email" placeholder="voce@exemplo.com">' +
+    '<label class="rotulo-campo">Senha</label><input class="campo" id="contaSenha" type="password" autocomplete="current-password" placeholder="Pelo menos 6 caracteres">' +
+    '<label class="rotulo-campo">Sou… (só no cadastro)</label><select class="campo" id="contaPapel">' +
+    '<option value="aluna">Aluna</option><option value="responsavel">Responsável</option></select>' +
+    '<button class="btn" onclick="entrar()">Entrar</button>' +
+    '<button class="btn2" onclick="cadastrar()">Criar conta</button>' +
+    '<button class="btn2" onclick="esqueciSenha()">Esqueci minha senha</button>';
+}
+function telaEntrada(){
+  telaAtual = "entrada"; pararCronometro();
+  mostrar('<section class="card" id="telaEntrada"><h2>Olá! 👋</h2>' +
+    '<p class="suave" style="line-height:1.6">Entre na sua conta para continuar estudando. ' +
+    'Seu progresso fica sincronizado e o responsável pode acompanhar de outro aparelho.</p>' +
+    (mensagemEntrada ? '<p style="line-height:1.6"><b>' + esc(mensagemEntrada) + '</b></p>' : '') +
+    htmlFormularioConta() +
+    '<p class="suave pequeno" style="margin-top:12px">Primeira vez? Toque em <b>Criar conta</b>. ' +
+    'O progresso que já está neste aparelho é mantido e sincroniza ao entrar.</p></section>');
+}
+async function esqueciSenha(){
+  const email = document.getElementById("contaEmail").value.trim();
+  if(!email){ alert("Digite seu e-mail aqui em cima e toque de novo em Esqueci minha senha."); return; }
+  try{
+    await api("/auth/v1/recover", {method: "POST", body: {email: email}});
+    alert("Se esse e-mail tiver conta, enviamos um link para criar uma senha nova. Confira sua caixa de entrada. 📩");
+  }catch(e){ alert("Não consegui enviar o e-mail de recuperação agora. Confira sua internet e tente de novo."); }
+}
+function telaNovaSenha(){
+  telaAtual = "entrada"; pararCronometro();
+  mostrar('<section class="card" id="telaEntrada"><h2>Criar senha nova 🔐</h2>' +
+    '<p class="suave" style="line-height:1.6">Você chegou pelo link de recuperação. Escolha uma senha nova para a sua conta.</p>' +
+    '<label class="rotulo-campo">Senha nova</label><input class="campo" id="contaSenhaNova" type="password" autocomplete="new-password" placeholder="Pelo menos 6 caracteres">' +
+    '<button class="btn" onclick="salvarNovaSenha()">Salvar senha nova e entrar</button>' +
+    '<button class="btn2" onclick="cancelarRecuperacao()">Voltar para a tela de entrar</button></section>');
+}
+async function salvarNovaSenha(){
+  const senha = document.getElementById("contaSenhaNova").value;
+  if(senha.length < 6){ alert("A senha nova precisa de pelo menos 6 caracteres."); return; }
+  try{
+    const usuario = await api("/auth/v1/user", {method: "PUT", body: {password: senha}});
+    if(usuario && usuario.id) sessaoConta.user = usuario;
+    emRecuperacaoSenha = false; mensagemEntrada = "";
+    salvarSessao();
+    await carregarMeuPerfil().catch(function(){});
+    await sincronizar();
+    alert("Senha nova salva! Que bom te ver de volta. 🎉");
+    ir("inicio");
+  }catch(e){ alert("Não consegui salvar a senha nova. O link pode ter expirado: volte e peça um novo em Esqueci minha senha."); }
+}
+function cancelarRecuperacao(){
+  emRecuperacaoSenha = false; sessaoConta = null; meuPerfil = null; salvarSessao();
+  telaEntrada();
+}
 async function carregarMeuPerfil(){
   if(!sessaoConta) { meuPerfil = null; return null; }
   const linhas = await api("/rest/v1/profiles?id=eq." + sessaoConta.user.id + "&select=id,nome,email,papel");
@@ -1333,8 +1506,9 @@ async function entrar(){
     await carregarMeuPerfil();
     await sincronizar();
     registrarEvento("login", {});
+    mensagemEntrada = "";
     alert("Que bom te ver, " + ((meuPerfil && meuPerfil.nome) || email) + "! 🎉");
-    ir("responsavel");
+    ir("inicio");
   }catch(e){ alert("Não consegui entrar: " + e.message); }
 }
 async function cadastrar(){
@@ -1355,8 +1529,9 @@ async function cadastrar(){
       salvarSessao();
       await carregarMeuPerfil();
       await sincronizar();
+      mensagemEntrada = "";
       alert("Conta criada e progresso sincronizado! 🎉");
-      ir("responsavel");
+      ir("inicio");
     }else{
       alert("Conta criada! Confirme pelo e-mail que o Supabase enviou e depois entre aqui. 📩");
     }
@@ -1364,9 +1539,9 @@ async function cadastrar(){
 }
 async function sair(){
   try{ await api("/auth/v1/logout", {method: "POST"}); }catch(_){}
-  sessaoConta = null; meuPerfil = null; salvarSessao();
+  sessaoConta = null; meuPerfil = null; mensagemEntrada = ""; salvarSessao();
   alert("Você saiu da conta. O progresso continua salvo neste aparelho. 👋");
-  ir("responsavel");
+  telaEntrada();
 }
 
 /* ---------- Métricas a partir de um progresso qualquer (reusa as regras) ---------- */
@@ -1650,15 +1825,8 @@ function telaResponsavel(){
       'sincronização do progresso e acompanhamento em tempo real.</p></section>';
   }else if(!sessaoConta){
     conta = '<section class="card"><h2>Entrar ou criar conta 🔐</h2>' +
-      '<p class="suave">Com a conta, o progresso da aluna sincroniza e o responsável acompanha de outro aparelho. ' +
-      'Sem conta, o app continua funcionando neste aparelho.</p>' +
-      '<label class="rotulo-campo">Nome (só no cadastro)</label><input class="campo" id="contaNome" autocomplete="name" placeholder="Seu nome">' +
-      '<label class="rotulo-campo">E-mail</label><input class="campo" id="contaEmail" type="email" autocomplete="email" placeholder="voce@exemplo.com">' +
-      '<label class="rotulo-campo">Senha</label><input class="campo" id="contaSenha" type="password" autocomplete="current-password" placeholder="Pelo menos 6 caracteres">' +
-      '<label class="rotulo-campo">Sou… (só no cadastro)</label><select class="campo" id="contaPapel">' +
-      '<option value="aluna">Aluna</option><option value="responsavel">Responsável</option></select>' +
-      '<button class="btn" onclick="entrar()">Entrar</button>' +
-      '<button class="btn2" onclick="cadastrar()">Criar conta</button></section>';
+      '<p class="suave">Entre na sua conta para continuar: o progresso sincroniza e o responsável acompanha de outro aparelho.</p>' +
+      htmlFormularioConta() + '</section>';
   }else{
     const papelTxt = meuPerfil ? ({aluna: "Aluna", responsavel: "Responsável", admin: "Administrador"})[meuPerfil.papel] : "carregando…";
     conta = '<section class="card"><h2>Acompanhamento 👨‍👧</h2>' +
@@ -1692,15 +1860,43 @@ function telaResponsavel(){
 /* ---------- Partida: restaura sessão e sincroniza pendências ---------- */
 try{
   carregarSessao();
-  if(supabaseConfigurado() && sessaoConta){
-    carregarMeuPerfil().then(function(){ sincronizar(); }).catch(function(){});
+  // Link de e-mail (confirmação de conta ou recuperação de senha) chega com tokens no endereço.
+  try{
+    const params = new URLSearchParams(String(location.hash || "").replace(/^#/, ""));
+    if(params.get("access_token") && params.get("refresh_token")){
+      sessaoConta = {access_token: params.get("access_token"), refresh_token: params.get("refresh_token"),
+        expires_at: params.get("expires_at") ? Number(params.get("expires_at")) : null,
+        user: sessaoConta && sessaoConta.user ? sessaoConta.user : {id: "", email: ""}};
+      if(params.get("type") === "recovery") emRecuperacaoSenha = true;
+      else salvarSessao();
+      history.replaceState(null, "", location.pathname + location.search);
+    }
+  }catch(_){}
+  if(supabaseConfigurado() && sessaoConta && !emRecuperacaoSenha){
+    (async function(){
+      if(sessaoPertoDeExpirar() && sessaoConta.refresh_token){
+        const ok = await renovarSessao();
+        if(!ok && renovacaoRecusada){ sessaoExpirouDeVerdade(); return; }
+      }
+      try{
+        if(!sessaoConta.user || !sessaoConta.user.id){
+          const usuario = await api("/auth/v1/user");
+          if(usuario && usuario.id){ sessaoConta.user = usuario; salvarSessao(); }
+        }
+        await carregarMeuPerfil();
+      }catch(e){
+        if(e && e.sessaoExpirada){ sessaoExpirouDeVerdade(); return; }
+      }
+      if(telaAtual === "inicio") telaInicio();
+      sincronizar();
+    })();
   }
-}catch(_){ /* sincronização nunca pode travar o app local */ }
+}catch(_){ /* sincronização nunca pode travar a entrada */ }
 
 function zerarDados(){if(confirm("Zerar TODOS os dados de estudo neste aparelho? Essa ação não tem volta.")){
  raiz=estadoVazio();estado=planoAtivo().progresso;salvar();alert("Dados zerados. Um novo começo! 🌱");ir("inicio");}}
 try{garantirPontoDePartida();}catch(_){}
-ir("inicio");
+if(emRecuperacaoSenha) telaNovaSenha(); else ir("inicio");
 </script>
 <script>
 if ('serviceWorker' in navigator) {
